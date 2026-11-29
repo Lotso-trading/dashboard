@@ -212,13 +212,39 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             />
           </div>
 
-          <!-- Badges de configuration (1 ligne) -->
+          <!-- Badges de configuration -->
           <div class="flex items-center gap-1.5 flex-wrap">
             <AppBadge variant="info" size="xs" rounded="md">
-              {{ target.weightMultiplier.toFixed(1) }}x
+              {{ target.weightMultiplier.toFixed(2).replace(/\.00$/, ".0") }}x
             </AppBadge>
             <AppBadge variant="neutral" size="xs" rounded="md">
               Max {{ target.maxUsdcPerTrade ? `$${target.maxUsdcPerTrade}` : "Défaut" }}
+            </AppBadge>
+            <AppBadge v-if="target.sizingModeOverride" variant="indigo" size="xs" rounded="md">
+              {{
+                target.sizingModeOverride === "FIXED_USDC"
+                  ? `Fixe $${target.fixedAmountUsdc ?? "—"}`
+                  : target.sizingModeOverride === "PROPORTIONAL_TO_WHALE"
+                    ? "% Baleine"
+                    : "% Cash"
+              }}
+            </AppBadge>
+            <AppBadge v-if="target.maxExposureUsdc !== undefined" variant="neutral" size="xs" rounded="md">
+              {{ target.maxExposureUsdc === 0 ? "Budget illimité" : `Budget $${target.maxExposureUsdc}` }}
+            </AppBadge>
+            <AppBadge v-if="target.minWhaleTradeUsdc" variant="warning" size="xs" rounded="md">
+              Min baleine ${{ target.minWhaleTradeUsdc }}
+            </AppBadge>
+            <AppBadge v-if="target.copySellOrders === false" variant="danger" size="xs" rounded="md">
+              Ventes OFF
+            </AppBadge>
+            <AppBadge
+              v-if="target.minPrice !== undefined || target.maxPrice !== undefined"
+              variant="info"
+              size="xs"
+              rounded="md"
+            >
+              Cotes {{ (target.minPrice ?? 0.01).toFixed(2) }}–{{ (target.maxPrice ?? 0.99).toFixed(2) }}
             </AppBadge>
             <AppBadge
               :variant="target.enabled ? 'success' : 'neutral'"
@@ -414,7 +440,20 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             </td>
 
             <td class="py-3 px-4 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
-              {{ target.maxUsdcPerTrade ? `$${target.maxUsdcPerTrade}` : "Défaut" }}
+              <div>{{ target.maxUsdcPerTrade ? `$${target.maxUsdcPerTrade}` : "Défaut" }}</div>
+              <div
+                v-if="
+                  target.sizingModeOverride ||
+                  target.maxExposureUsdc !== undefined ||
+                  target.minWhaleTradeUsdc ||
+                  target.copySellOrders === false ||
+                  target.minPrice !== undefined ||
+                  target.maxPrice !== undefined
+                "
+                class="text-[10px] text-slate-400 font-sans"
+              >
+                Règles perso actives
+              </div>
             </td>
 
             <td class="py-3 px-4 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">

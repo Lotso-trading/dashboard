@@ -1,26 +1,14 @@
-import type { RiskConfig, UpdateRiskConfigInput } from "@lotso-trading/shared";
+import {
+    DEFAULT_RISK_CONFIG,
+    type RiskConfig,
+    type UpdateRiskConfigInput,
+} from "@lotso-trading/shared";
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { api } from "../api/http-client.ts";
 
 export const useConfigStore = defineStore("config", () => {
-    const config = ref<RiskConfig>({
-        balancePercentPerTrade: 0.03,
-        maxSlippagePercent: 2.0,
-        maxCapPerTradeUsdc: 50.0,
-        maxExposurePerMarketUsdc: 150.0,
-        maxExposurePerTargetUsdc: 300.0,
-        minCashReserveUsdc: 5.0,
-        minPrice: 0.05,
-        maxPrice: 0.9,
-        copySellOrders: true,
-        dryRun: true,
-        simulatedBalanceUsdc: 1000.0,
-        maxAllocatedCapitalUsdc: 0,
-        profitReinvestmentPercent: 50.0,
-        isBotRunning: true,
-        isBotOnline: false,
-    });
+    const config = ref<RiskConfig>({ ...DEFAULT_RISK_CONFIG });
 
     const isLoading = ref(false);
 

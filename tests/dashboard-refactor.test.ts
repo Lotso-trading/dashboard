@@ -1,16 +1,22 @@
 /// <reference lib="deno.ns" />
 import { assertEquals, assertMatch } from "jsr:@std/assert";
-import type {
-    ExecutedTrade,
-    OpenPosition,
-    PeriodSummaryItem,
-    TargetTrader,
+import {
+    DEFAULT_RISK_CONFIG,
+    type ExecutedTrade,
+    type OpenPosition,
+    type PeriodSummaryItem,
+    RiskConfigSchema,
+    type TargetTrader,
+    validateRiskConfigCoherence,
 } from "@lotso-trading/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { nextTick, ref } from "vue";
 import { api } from "../src/api/http-client.ts";
 import { DEFAULT_PAGE_SIZE, usePagination } from "../src/composables/use-pagination.ts";
-import { usePortfolioMetrics } from "../src/composables/use-portfolio-metrics.ts";
+import {
+    computeBotBudgetBreakdown,
+    usePortfolioMetrics,
+} from "../src/composables/use-portfolio-metrics.ts";
 import { useConfigStore } from "../src/stores/use-config.store.ts";
 import { useMetricsStore } from "../src/stores/use-metrics.store.ts";
 import { usePeriodSummaryStore } from "../src/stores/use-period-summary.store.ts";
@@ -25,6 +31,7 @@ import {
     getRelativeExpiry,
     truncateAddress,
 } from "../src/utils/formatters.ts";
+import { RISK_PRESETS } from "../src/utils/risk-presets.ts";
 import { computeTargetPerformance, sortTargets } from "../src/utils/targets-sort.ts";
 
 Deno.test("usePagination - pagine à 20 par défaut, ajuste pageSize et clamp la page", async () => {
@@ -356,6 +363,7 @@ Deno.test("usePortfolioMetrics - ne confond jamais maxAllocatedCapitalUsdc avec 
     const positionsStore = usePositionsStore();
 
     configStore.config = {
+        ...DEFAULT_RISK_CONFIG,
         balancePercentPerTrade: 0.04,
         maxSlippagePercent: 2.5,
         maxCapPerTradeUsdc: 75,
@@ -528,4 +536,112 @@ Deno.test("usePortfolioMetrics & usePositionsStore - expose peakRealizedPnlUsdc 
     }
     assertEquals(positionsStore.positions.length, 1);
     assertEquals(positionsStore.positions[0]?.id, "pos_dup_b");
+});
+
+Deno.test("computeBotBudgetBreakdown & usePortfolioMetrics - plafonne la base en Dry-Run et calcule le cash utilisable bot (cas semi-prod)", () => {
+    setActivePinia(createPinia());
+
+    const configStore = useConfigStore();
+    const metricsStore = useMetricsStore();
+    const positionsStore = usePositionsStore();
+
+    // Scénario semi-prod exact : initial 150$, plafond saisi 250$, realized +928.33$,
+    // openInv 643.86$, cash portefeuille 434.47$, 50% protégé (464.165$).
+    configStore.config = {
+        ...DEFAULT_RISK_CONFIG,
+        balancePercentPerTrade: 0.1,
+        maxSlippagePercent: 3.0,
+        maxCapPerTradeUsdc: 50,
+        maxExposurePerMarketUsdc: 150,
+        maxExposurePerTargetUsdc: 300,
+        minCashReserveUsdc: 5,
+        minTradeSizeUsdc: 2,
+        minPrice: 0.05,
+        maxPrice: 0.9,
+        copySellOrders: true,
+        dryRun: true,
+        simulatedBalanceUsdc: 150,
+        maxAllocatedCapitalUsdc: 250,
+        profitReinvestmentPercent: 50,
+        isBotRunning: true,
+        isBotOnline: true,
+    };
+
+    metricsStore.metrics = {
+        ...metricsStore.metrics,
+        initialCapitalUsdc: 150,
+        totalInvestedUsdc: 643.86,
+        realizedPnlUsdc: 928.33,
+        peakRealizedPnlUsdc: 928.33,
+        availableCashUsdc: 434.47,
+    };
+    positionsStore.positions = [];
+
+    const pm = usePortfolioMetrics();
+    assertEquals(pm.effectiveBaseCapitalUsdc.value, 150);
+    assertEquals(pm.isAllocatedCapExceedingInitial.value, true);
+    assertEquals(Math.round(pm.sanctuarizedProfitUsdc.value * 100) / 100, 464.17);
+    assertEquals(Math.round(pm.maxBotBudgetUsdc.value * 100) / 100, 614.17);
+    assertEquals(pm.botUsableCashUsdc.value, 0);
+    assertEquals(Math.round(pm.protectedCashShortfallUsdc.value * 100) / 100, 29.7);
+
+    // Scénario nominal avec High-Water Mark supérieur au PnL courant (après une perte)
+    const hwm = computeBotBudgetBreakdown({
+        dryRun: true,
+        initialCapitalUsdc: 250,
+        maxAllocatedCapitalUsdc: 250,
+        profitReinvestmentPercent: 50,
+        realizedPnlUsdc: 200,
+        peakRealizedPnlUsdc: 220,
+        totalInvestedUsdc: 300,
+        availableCashUsdc: 150,
+    });
+    assertEquals(hwm.sanctuarizedProfitUsdc, 110);
+    assertEquals(hwm.reinvestedProfitUsdc, 90);
+    assertEquals(hwm.maxBotBudgetUsdc, 340);
+    assertEquals(hwm.botUsableCashUsdc, 40);
+    assertEquals(hwm.protectedCashShortfallUsdc, 0);
+
+    // Mode 100% réinvestissement sans plafond -> tout le cash est utilisable
+    const compound = computeBotBudgetBreakdown({
+        dryRun: true,
+        initialCapitalUsdc: 150,
+        maxAllocatedCapitalUsdc: 0,
+        profitReinvestmentPercent: 100,
+        realizedPnlUsdc: 928.33,
+        peakRealizedPnlUsdc: 928.33,
+        totalInvestedUsdc: 643.86,
+        availableCashUsdc: 434.47,
+    });
+    assertEquals(compound.sanctuarizedProfitUsdc, 0);
+    assertEquals(compound.botUsableCashUsdc, 434.47);
+
+    // Mode Live : ne plafonne pas maxAllocatedCapitalUsdc à simulatedBalanceUsdc,
+    // mais applique quand même le plancher de trésorerie (availableCash - sanctuarized)
+    const live = computeBotBudgetBreakdown({
+        dryRun: false,
+        initialCapitalUsdc: 150,
+        maxAllocatedCapitalUsdc: 250,
+        profitReinvestmentPercent: 50,
+        realizedPnlUsdc: 200,
+        peakRealizedPnlUsdc: 200,
+        totalInvestedUsdc: 250,
+        availableCashUsdc: 120,
+    });
+    assertEquals(live.effectiveBaseCapitalUsdc, 250);
+    assertEquals(live.isAllocatedCapExceedingInitial, false);
+    assertEquals(live.sanctuarizedProfitUsdc, 100);
+    assertEquals(live.botUsableCashUsdc, 20); // min(120 - 100, 350 - 250) = 20
+});
+
+Deno.test("RISK_PRESETS - tous les profils prédéfinis sont valides et sans conflit bloquant", () => {
+    assertEquals(RISK_PRESETS.length, 4);
+    for (const preset of RISK_PRESETS) {
+        const merged = RiskConfigSchema.parse({
+            ...DEFAULT_RISK_CONFIG,
+            ...preset.patch,
+        });
+        const issues = validateRiskConfigCoherence(merged);
+        assertEquals(issues.length, 0);
+    }
 });

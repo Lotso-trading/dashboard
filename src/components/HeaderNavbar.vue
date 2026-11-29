@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { usePortfolioMetrics } from "../composables/use-portfolio-metrics.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
@@ -10,11 +11,19 @@ const configStore = useConfigStore();
 const metricsStore = useMetricsStore();
 const {
     availableCashUsdc,
+    botUsableCashUsdc,
+    sanctuarizedProfitUsdc,
     totalPortfolioValueUsdc,
     overallNetGainUsdc,
     realizedPnlUsdc,
     unrealizedPnlUsdc,
 } = usePortfolioMetrics();
+
+const minCashReserve = computed(() => Number(configStore.config?.minCashReserveUsdc ?? 5.0));
+const isBotCashConstrained = computed(
+    () =>
+        sanctuarizedProfitUsdc.value > 0 || botUsableCashUsdc.value < availableCashUsdc.value - 0.01
+);
 </script>
 
 <template>
@@ -65,10 +74,32 @@ const {
           <span class="font-bold text-slate-900 dark:text-white">{{ formatCurrency(totalPortfolioValueUsdc) }}</span>
         </div>
         <span class="text-slate-300 dark:text-slate-700">|</span>
-        <div class="flex items-center gap-1.5">
+        <div
+          class="flex items-center gap-1.5"
+          :title="`Portefeuille : ${formatCurrency(availableCashUsdc)} · Utilisable bot : ${formatCurrency(botUsableCashUsdc)} · Protégé : ${formatCurrency(sanctuarizedProfitUsdc)}`"
+        >
           <span class="text-slate-400 dark:text-slate-500 text-[10px] uppercase font-semibold">CASH</span>
           <span class="font-semibold text-emerald-600 dark:text-emerald-400">{{ formatCurrency(availableCashUsdc) }}</span>
         </div>
+        <template v-if="isBotCashConstrained">
+          <span class="text-slate-300 dark:text-slate-700">|</span>
+          <div
+            class="flex items-center gap-1.5"
+            :title="`Cash utilisable par le bot (hors ${formatCurrency(sanctuarizedProfitUsdc)} protégés)`"
+          >
+            <span class="text-slate-400 dark:text-slate-500 text-[10px] uppercase font-semibold">BOT</span>
+            <span
+              class="font-semibold"
+              :class="
+                botUsableCashUsdc > minCashReserve
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-amber-600 dark:text-amber-400'
+              "
+            >
+              {{ formatCurrency(botUsableCashUsdc) }}
+            </span>
+          </div>
+        </template>
         <span class="text-slate-300 dark:text-slate-700">|</span>
         <div
           class="flex items-center gap-1.5"

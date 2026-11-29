@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { PeriodGranularity, PeriodSortField, PeriodSummaryItem } from "@lotso-trading/shared";
-import { computed, onMounted, ref } from "vue";
+import type { PeriodGranularity, PeriodSortField } from "@lotso-trading/shared";
+import { computed, onMounted } from "vue";
+import PeriodPnlChart from "../components/PeriodPnlChart.vue";
 import AppBadge from "../components/ui/AppBadge.vue";
 import AppEmptyState from "../components/ui/AppEmptyState.vue";
 import AppIcon from "../components/ui/AppIcon.vue";
@@ -13,7 +14,6 @@ import { usePeriodSummaryStore } from "../stores/use-period-summary.store.ts";
 import { formatCurrency, formatSignedCurrency, formatSignedPercent } from "../utils/formatters.ts";
 
 const store = usePeriodSummaryStore();
-const hoveredBar = ref<PeriodSummaryItem | null>(null);
 
 const granularityOptions = [
     { value: "day" as PeriodGranularity, label: "Par jour", icon: "calendar" as const },
@@ -34,33 +34,6 @@ const granularityTitle = computed(() => {
             return "an";
     }
 });
-
-// Données du graphique en barres (ordre chronologique croissant sur la page affichée, max 20 barres)
-const chartBars = computed(() => {
-    return [...store.items].sort((a, b) => a.periodKey.localeCompare(b.periodKey));
-});
-
-const chartMaxAbs = computed(() => {
-    const maxVal = chartBars.value.reduce((acc, item) => Math.max(acc, Math.abs(item.netPnl)), 0);
-    return maxVal > 0 ? maxVal * 1.15 : 10;
-});
-
-const chartWidth = 860;
-const chartHeight = 200;
-const chartPad = { top: 20, right: 20, bottom: 32, left: 60 };
-const innerW = chartWidth - chartPad.left - chartPad.right;
-const innerH = chartHeight - chartPad.top - chartPad.bottom;
-const zeroY = chartPad.top + innerH / 2;
-
-function getBarRect(item: PeriodSummaryItem, index: number, total: number) {
-    const slotW = innerW / Math.max(1, total);
-    const barW = Math.min(38, Math.max(8, slotW * 0.62));
-    const x = chartPad.left + index * slotW + (slotW - barW) / 2;
-    const ratio = item.netPnl / chartMaxAbs.value;
-    const h = Math.max(2, Math.abs(ratio) * (innerH / 2));
-    const y = item.netPnl >= 0 ? zeroY - h : zeroY;
-    return { x, y, width: barW, height: h, centerX: x + barW / 2 };
-}
 
 function handleSort(field: string): void {
     store.toggleSort(field as PeriodSortField);
@@ -86,17 +59,19 @@ onMounted(async () => {
       </template>
 
       <template #actions>
-        <AppSegmentedFilter
-          :model-value="store.granularity"
-          :options="granularityOptions"
-          size="sm"
-          @update:model-value="(val) => store.setGranularity(val)"
-        />
+        <div class="max-w-full overflow-x-auto">
+          <AppSegmentedFilter
+            :model-value="store.granularity"
+            :options="granularityOptions"
+            size="xs"
+            @update:model-value="(val) => store.setGranularity(val)"
+          />
+        </div>
       </template>
     </AppPageHeader>
 
     <!-- 4 KPIs synthétiques -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
       <StatKpiCard
         label="Bénéfice Net Cumulé"
         icon="scale"
@@ -144,103 +119,12 @@ onMounted(async () => {
       />
     </div>
 
-    <!-- Graphique SVG en barres (PnL net par période) -->
-    <div
-      v-if="chartBars.length > 0"
-      class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-5 shadow-xs transition-colors"
-    >
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <div class="flex items-center gap-2">
-          <AppIcon name="bar-chart" :size="15" class="text-rose-500" />
-          <h3 class="text-sm font-bold text-slate-900 dark:text-white">
-            Évolution du PnL Net ({{ granularityTitle }})
-          </h3>
-        </div>
-        <div
-          v-if="hoveredBar"
-          class="text-xs font-mono flex items-center gap-2 bg-slate-100 dark:bg-slate-900 px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-800"
-        >
-          <span class="font-semibold text-slate-800 dark:text-slate-200">{{ hoveredBar.periodLabel }}</span>
-          <span
-            class="font-bold"
-            :class="hoveredBar.netPnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'"
-          >
-            {{ formatSignedCurrency(hoveredBar.netPnl) }}
-          </span>
-          <span class="text-slate-400">({{ hoveredBar.winCount }}W-{{ hoveredBar.lossCount }}L)</span>
-        </div>
-      </div>
-
-      <div class="w-full overflow-x-auto" @mouseleave="hoveredBar = null">
-        <svg :viewBox="`0 0 ${chartWidth} ${chartHeight}`" class="w-full min-w-[540px] h-48 font-mono select-none">
-          <!-- Ligne zéro -->
-          <line
-            :x1="chartPad.left"
-            :y1="zeroY"
-            :x2="chartWidth - chartPad.right"
-            :y2="zeroY"
-            class="stroke-slate-300 dark:stroke-slate-700"
-            stroke-width="1"
-          />
-          <!-- Repères haut / bas -->
-          <line
-            :x1="chartPad.left"
-            :y1="chartPad.top"
-            :x2="chartWidth - chartPad.right"
-            :y2="chartPad.top"
-            class="stroke-slate-200 dark:stroke-slate-800"
-            stroke-dasharray="3,3"
-            stroke-width="1"
-          />
-          <line
-            :x1="chartPad.left"
-            :y1="chartHeight - chartPad.bottom"
-            :x2="chartWidth - chartPad.right"
-            :y2="chartHeight - chartPad.bottom"
-            class="stroke-slate-200 dark:stroke-slate-800"
-            stroke-dasharray="3,3"
-            stroke-width="1"
-          />
-
-          <text :x="chartPad.left - 8" :y="chartPad.top + 4" text-anchor="end" class="text-[10px] fill-slate-400">
-            +${{ chartMaxAbs.toFixed(0) }}
-          </text>
-          <text :x="chartPad.left - 8" :y="zeroY + 3" text-anchor="end" class="text-[10px] fill-slate-400">
-            $0
-          </text>
-          <text :x="chartPad.left - 8" :y="chartHeight - chartPad.bottom + 3" text-anchor="end" class="text-[10px] fill-slate-400">
-            -${{ chartMaxAbs.toFixed(0) }}
-          </text>
-
-          <g v-for="(item, idx) in chartBars" :key="item.periodKey">
-            <rect
-              :x="getBarRect(item, idx, chartBars.length).x"
-              :y="getBarRect(item, idx, chartBars.length).y"
-              :width="getBarRect(item, idx, chartBars.length).width"
-              :height="getBarRect(item, idx, chartBars.length).height"
-              rx="3"
-              class="cursor-pointer transition-opacity"
-              :class="[
-                item.netPnl >= 0
-                  ? 'fill-emerald-500/80 hover:fill-emerald-500'
-                  : 'fill-rose-500/80 hover:fill-rose-500',
-                hoveredBar && hoveredBar.periodKey !== item.periodKey ? 'opacity-50' : 'opacity-100',
-              ]"
-              @mouseenter="hoveredBar = item"
-            />
-            <text
-              v-if="chartBars.length <= 12 || idx % Math.ceil(chartBars.length / 8) === 0"
-              :x="getBarRect(item, idx, chartBars.length).centerX"
-              :y="chartHeight - 10"
-              text-anchor="middle"
-              class="text-[9px] fill-slate-400"
-            >
-              {{ item.periodKey }}
-            </text>
-          </g>
-        </svg>
-      </div>
-    </div>
+    <!-- Graphique responsive & tactile en colonnes -->
+    <PeriodPnlChart
+      :items="store.items"
+      :granularity="store.granularity"
+      :granularity-label="granularityTitle"
+    />
 
     <!-- Tableau détaillé paginé -->
     <div

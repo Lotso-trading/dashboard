@@ -38,7 +38,7 @@ onBeforeUnmount(() => {
   >
     <div
       :class="[
-        'bg-white dark:bg-[#121721] border border-slate-200 dark:border-slate-700/80 rounded-2xl w-full p-6 shadow-2xl relative transition-colors',
+        'bg-white dark:bg-[#121721] border border-slate-200 dark:border-slate-700/80 rounded-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl relative transition-colors',
         maxWidthClass,
       ]"
     >

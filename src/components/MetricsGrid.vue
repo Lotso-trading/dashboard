@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { usePortfolioMetrics } from "../composables/use-portfolio-metrics.ts";
+import { useConfigStore } from "../stores/use-config.store.ts";
 import { useLast24hSummaryStore } from "../stores/use-last-24h-summary.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { usePositionsStore } from "../stores/use-positions.store.ts";
@@ -9,6 +10,7 @@ import { formatCurrency, formatSignedCurrency, formatSignedPercent } from "../ut
 import AppBadge from "./ui/AppBadge.vue";
 import AppIcon from "./ui/AppIcon.vue";
 
+const configStore = useConfigStore();
 const metricsStore = useMetricsStore();
 const positionsStore = usePositionsStore();
 const tradesStore = useTradesStore();
@@ -19,10 +21,22 @@ const isResetting = ref(false);
 const {
     initialCapitalUsdc,
     availableCashUsdc,
+    botUsableCashUsdc,
+    sanctuarizedProfitUsdc,
+    protectedCashShortfallUsdc,
     totalPortfolioValueUsdc,
     overallNetGainUsdc: overallGainUsdc,
     overallRoiPercent: overallGainPercent,
 } = usePortfolioMetrics();
+
+const minCashReserve = computed(() => Number(configStore.config?.minCashReserveUsdc ?? 5.0));
+const isBotReady = computed(() => botUsableCashUsdc.value > minCashReserve.value);
+const isWalletDepleted = computed(() => availableCashUsdc.value <= minCashReserve.value);
+const isBotCappedByProtection = computed(() => !isBotReady.value && !isWalletDepleted.value);
+const showProtectionDetails = computed(
+    () =>
+        sanctuarizedProfitUsdc.value > 0 || botUsableCashUsdc.value < availableCashUsdc.value - 0.01
+);
 
 const cashPercentage = computed(() => {
     if (totalPortfolioValueUsdc.value <= 0) return 0;
@@ -60,24 +74,33 @@ async function handleResetSimulation(): Promise<void> {
 
 <template>
   <div class="space-y-4">
-    <!-- Alerte Bouclier de Sécurité -->
+    <!-- Alerte Bouclier de Sécurité / Budget Bot Atteint -->
     <div
-      v-if="availableCashUsdc <= 5.0"
+      v-if="!isBotReady"
       class="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
     >
       <div class="flex items-start gap-3">
-        <AppIcon name="shield" :size="20" class="text-amber-500 mt-0.5" />
-        <div>
+        <AppIcon name="shield" :size="20" class="text-amber-500 mt-0.5 shrink-0" />
+        <div v-if="isWalletDepleted">
           <h4 class="font-bold text-amber-600 dark:text-amber-400">
             Bouclier de Sécurité Activé ({{ availableCashUsdc.toFixed(2) }} USDC restant)
           </h4>
           <p class="text-slate-600 dark:text-slate-300 mt-0.5">
-            Tout nouvel ordre d'achat est suspendu tant que le cash disponible reste sous la réserve minimale.
+            Tout nouvel ordre d'achat est suspendu tant que le cash disponible reste sous la réserve minimale ({{ formatCurrency(minCashReserve) }}).
+          </p>
+        </div>
+        <div v-else>
+          <h4 class="font-bold text-amber-600 dark:text-amber-400">
+            Budget Bot Atteint — Gains Protégés Verrouillés ({{ formatCurrency(botUsableCashUsdc) }} utilisable · {{ formatCurrency(availableCashUsdc) }} en cash)
+          </h4>
+          <p class="text-slate-600 dark:text-slate-300 mt-0.5">
+            Les nouveaux achats sont en pause pour préserver vos {{ formatCurrency(sanctuarizedProfitUsdc) }} protégés. Ils reprendront automatiquement dès que des positions ouvertes seront clôturées.
           </p>
         </div>
       </div>
 
       <button
+        v-if="isWalletDepleted"
         type="button"
         @click="handleResetSimulation"
         :disabled="isResetting"
@@ -116,27 +139,61 @@ async function handleResetSimulation(): Promise<void> {
         </div>
       </div>
 
-      <!-- 2. Cash Disponible -->
+      <!-- 2. Cash Portefeuille & Utilisable Bot -->
       <div
         class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-5 shadow-xs hover:border-emerald-400 dark:hover:border-emerald-500/40 transition-all flex flex-col justify-between"
       >
         <div>
           <div class="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 mb-2">
-            <span class="font-medium truncate">Cash Disponible</span>
-            <AppBadge :variant="availableCashUsdc > 5 ? 'success' : 'danger'" size="xs">
-              {{ availableCashUsdc > 5 ? "Prêt" : "Épuisé" }}
+            <span class="font-medium truncate">Cash Portefeuille</span>
+            <AppBadge
+              :variant="isBotReady ? 'success' : isBotCappedByProtection ? 'warning' : 'danger'"
+              size="xs"
+            >
+              {{ isBotReady ? "Prêt" : isBotCappedByProtection ? "Protégé" : "Épuisé" }}
             </AppBadge>
           </div>
           <div
             class="text-3xl font-bold font-mono tracking-tight"
-            :class="availableCashUsdc > 5 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'"
+            :class="
+              isWalletDepleted
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-emerald-600 dark:text-emerald-400'
+            "
           >
             {{ formatCurrency(availableCashUsdc) }}
           </div>
         </div>
 
         <div class="mt-4 space-y-1.5">
-          <div class="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+          <div
+            v-if="showProtectionDetails"
+            class="flex justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400"
+          >
+            <span>
+              Bot :
+              <strong
+                :class="
+                  isBotReady
+                    ? 'text-blue-600 dark:text-blue-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                "
+              >
+                {{ formatCurrency(botUsableCashUsdc) }}
+              </strong>
+            </span>
+            <span
+              class="text-emerald-600 dark:text-emerald-400"
+              :title="
+                protectedCashShortfallUsdc > 0.01
+                  ? `${formatCurrency(protectedCashShortfallUsdc)} actuellement engagés en positions ouvertes`
+                  : undefined
+              "
+            >
+              Protégé : {{ formatCurrency(sanctuarizedProfitUsdc) }}
+            </span>
+          </div>
+          <div v-else class="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono">
             <span>Trésorerie libre</span>
             <span class="font-bold text-slate-700 dark:text-slate-300">{{ cashPercentage.toFixed(0) }}%</span>
           </div>

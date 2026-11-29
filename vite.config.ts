@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
 
@@ -14,6 +15,13 @@ function readDashboardVersion(): string {
 
 export default defineConfig({
     plugins: [vue()],
+    resolve: {
+        alias: {
+            "@lotso-trading/shared": fileURLToPath(
+                new URL("../../packages/shared/src/index.ts", import.meta.url)
+            ),
+        },
+    },
     define: {
         __DASHBOARD_VERSION__: JSON.stringify(readDashboardVersion()),
     },

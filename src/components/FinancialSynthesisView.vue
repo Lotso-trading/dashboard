@@ -105,25 +105,23 @@ async function refreshData(): Promise<void> {
 const {
     initialCapitalUsdc,
     availableCashUsdc,
+    botUsableCashUsdc,
+    sanctuarizedProfitUsdc,
+    reinvestedProfitUsdc,
+    protectedCashShortfallUsdc,
     realizedPnlUsdc: totalRealizedPnlUsdc,
-    peakRealizedPnlUsdc,
     totalSettledPayoutUsdc,
     totalPortfolioValueUsdc,
     overallRoiPercent,
 } = usePortfolioMetrics();
 
-const sanctuarizedProfitUsdc = computed<number>(() => {
-    const peak = peakRealizedPnlUsdc.value;
-    if (peak <= 0) return 0;
-    const protectPercent = 100 - (configStore.config?.profitReinvestmentPercent ?? 50);
-    return (peak * protectPercent) / 100;
-});
-
-const reinvestedProfitUsdc = computed<number>(() => {
-    const pnl = totalRealizedPnlUsdc.value;
-    if (pnl <= 0) return 0;
-    return Math.max(0, pnl - sanctuarizedProfitUsdc.value);
-});
+const minCashReserve = computed<number>(() =>
+    Number(configStore.config?.minCashReserveUsdc ?? 5.0)
+);
+const isBotReady = computed<boolean>(() => botUsableCashUsdc.value > minCashReserve.value);
+const isBotCappedByProtection = computed<boolean>(
+    () => !isBotReady.value && availableCashUsdc.value > minCashReserve.value
+);
 
 const maxPotentialNetProfit = computed<number>(() => {
     return Math.max(0, positionsStore.totalPayoutPotentialUsdc - positionsStore.totalInvestedUsdc);
@@ -222,15 +220,43 @@ onMounted(async () => {
 
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <StatKpiCard
-          label="Cash Disponible"
+          label="Cash Portefeuille"
           icon="wallet"
           icon-class="text-emerald-500"
           :value="formatCurrency(availableCashUsdc)"
           value-class="text-emerald-600 dark:text-emerald-400"
-          subtitle="Solde libre pour répliquer de nouveaux signaux."
+          :badge-text="isBotReady ? 'Prêt' : isBotCappedByProtection ? 'Protégé' : 'Épuisé'"
+          :badge-variant="isBotReady ? 'success' : isBotCappedByProtection ? 'warning' : 'danger'"
           :progress-percent="totalPortfolioValueUsdc > 0 ? (availableCashUsdc / totalPortfolioValueUsdc) * 100 : 0"
           progress-class="bg-emerald-500"
-        />
+        >
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-2 space-y-1 font-mono">
+            <div class="flex items-center justify-between">
+              <span class="font-sans">Utilisable bot :</span>
+              <strong
+                :class="
+                  isBotReady
+                    ? 'text-blue-600 dark:text-blue-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                "
+              >
+                {{ formatCurrency(botUsableCashUsdc) }}
+              </strong>
+            </div>
+            <div v-if="sanctuarizedProfitUsdc > 0" class="flex items-center justify-between">
+              <span class="font-sans">Coffre protégé :</span>
+              <strong class="text-emerald-600 dark:text-emerald-400">
+                {{ formatCurrency(sanctuarizedProfitUsdc) }}
+              </strong>
+            </div>
+            <p
+              v-if="protectedCashShortfallUsdc > 0.01"
+              class="text-[10px] font-sans text-amber-600 dark:text-amber-400 pt-1"
+            >
+              {{ formatCurrency(protectedCashShortfallUsdc) }} engagés sur positions ouvertes — achats en pause jusqu'aux clôtures.
+            </p>
+          </div>
+        </StatKpiCard>
 
         <StatKpiCard
           label="Capital Engagé"

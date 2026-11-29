@@ -1,3 +1,4 @@
+import { type BotBudgetBreakdown, computeBotBudgetBreakdown } from "@lotso-trading/shared";
 import { computed } from "vue";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useLast24hSummaryStore } from "../stores/use-last-24h-summary.store.ts";
@@ -9,6 +10,7 @@ export {
     getClosedPositionOutcome,
     isClosedPositionWin,
 } from "../utils/closed-outcome.ts";
+export { type BotBudgetBreakdown, computeBotBudgetBreakdown };
 
 /**
  * Source de vérité unique côté Dashboard pour les métriques comptables du portefeuille.
@@ -34,6 +36,13 @@ export function usePortfolioMetrics() {
             return metricsStore.metrics.initialCapitalUsdc;
         }
         return 1000.0;
+    });
+
+    const totalInvestedUsdc = computed<number>(() => {
+        if (positionsStore.positions.length > 0) {
+            return positionsStore.totalInvestedUsdc;
+        }
+        return Number(metricsStore.metrics.totalInvestedUsdc ?? 0);
     });
 
     const realizedPnlUsdc = computed<number>(() => {
@@ -73,9 +82,36 @@ export function usePortfolioMetrics() {
         }
         return Math.max(
             0,
-            initialCapitalUsdc.value - positionsStore.totalInvestedUsdc + realizedPnlUsdc.value
+            initialCapitalUsdc.value - totalInvestedUsdc.value + realizedPnlUsdc.value
         );
     });
+
+    const botBudget = computed<BotBudgetBreakdown>(() =>
+        computeBotBudgetBreakdown({
+            dryRun: Boolean(configStore.config?.dryRun ?? true),
+            initialCapitalUsdc: initialCapitalUsdc.value,
+            maxAllocatedCapitalUsdc: Number(configStore.config?.maxAllocatedCapitalUsdc ?? 0),
+            profitReinvestmentPercent: Number(configStore.config?.profitReinvestmentPercent ?? 50),
+            realizedPnlUsdc: realizedPnlUsdc.value,
+            peakRealizedPnlUsdc: peakRealizedPnlUsdc.value,
+            totalInvestedUsdc: totalInvestedUsdc.value,
+            availableCashUsdc: availableCashUsdc.value,
+        })
+    );
+
+    const effectiveBaseCapitalUsdc = computed<number>(
+        () => botBudget.value.effectiveBaseCapitalUsdc
+    );
+    const isAllocatedCapExceedingInitial = computed<boolean>(
+        () => botBudget.value.isAllocatedCapExceedingInitial
+    );
+    const sanctuarizedProfitUsdc = computed<number>(() => botBudget.value.sanctuarizedProfitUsdc);
+    const reinvestedProfitUsdc = computed<number>(() => botBudget.value.reinvestedProfitUsdc);
+    const maxBotBudgetUsdc = computed<number>(() => botBudget.value.maxBotBudgetUsdc);
+    const botUsableCashUsdc = computed<number>(() => botBudget.value.botUsableCashUsdc);
+    const protectedCashShortfallUsdc = computed<number>(
+        () => botBudget.value.protectedCashShortfallUsdc
+    );
 
     const totalPortfolioValueUsdc = computed<number>(() => {
         return availableCashUsdc.value + positionsStore.totalPositionsValueUsdc;
@@ -92,11 +128,19 @@ export function usePortfolioMetrics() {
 
     return {
         initialCapitalUsdc,
+        totalInvestedUsdc,
         realizedPnlUsdc,
         peakRealizedPnlUsdc,
         unrealizedPnlUsdc,
         totalSettledPayoutUsdc,
         availableCashUsdc,
+        effectiveBaseCapitalUsdc,
+        isAllocatedCapExceedingInitial,
+        sanctuarizedProfitUsdc,
+        reinvestedProfitUsdc,
+        maxBotBudgetUsdc,
+        botUsableCashUsdc,
+        protectedCashShortfallUsdc,
         totalPortfolioValueUsdc,
         overallNetGainUsdc,
         overallRoiPercent,
