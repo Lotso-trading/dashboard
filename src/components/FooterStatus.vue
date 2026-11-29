@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDisplayVersion } from "@lotso-trading/shared";
 import { computed } from "vue";
 import { wsClient } from "../api/websocket-client.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
@@ -16,20 +17,13 @@ const isBotOnline = computed(
 const isBotRunning = computed(() => Boolean(configStore.config?.isBotRunning));
 const isDryRun = computed(() => Boolean(configStore.config?.dryRun));
 
-const apiVersionLabel = computed(() => {
-    const v = systemStore.versions.api;
-    return v && v !== "—" ? `v${v}` : "";
-});
+const apiVersionLabel = computed(() => formatDisplayVersion(systemStore.versions.api));
 
-const botVersionLabel = computed(() => {
-    const v = systemStore.versions.bot;
-    return v ? `v${v}` : "";
-});
+const botVersionLabel = computed(() => formatDisplayVersion(systemStore.versions.bot));
 
-const sharedVersionLabel = computed(() => {
-    const v = systemStore.versions.shared;
-    return v && v !== "—" ? `v${v}` : "—";
-});
+const sharedVersionLabel = computed(() => formatDisplayVersion(systemStore.versions.shared) || "—");
+
+const dashboardVersionLabel = computed(() => formatDisplayVersion(systemStore.dashboardVersion));
 
 const botStatusLabel = computed(() => {
     if (!isBotOnline.value) return "Bot : Hors ligne";
@@ -117,7 +111,7 @@ async function toggleBot(): Promise<void> {
         class="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 text-[11px] font-semibold whitespace-nowrap"
       >
         <AppIcon name="cpu" :size="13" class="text-rose-500" />
-        <span>Lotso - v{{ systemStore.dashboardVersion }}</span>
+        <span>Lotso - {{ dashboardVersionLabel }}</span>
       </div>
     </div>
   </footer>

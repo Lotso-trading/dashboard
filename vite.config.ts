@@ -2,12 +2,12 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
+import { parseDenoJsonVersion } from "../../packages/shared/src/utils/version.ts";
 
 function readDashboardVersion(): string {
     try {
         const raw = fs.readFileSync(new URL("./deno.json", import.meta.url), "utf-8");
-        const parsed = JSON.parse(raw) as { version?: string };
-        return parsed.version || "1.0.0";
+        return parseDenoJsonVersion(raw, "1.0.0");
     } catch {
         return "1.0.0";
     }

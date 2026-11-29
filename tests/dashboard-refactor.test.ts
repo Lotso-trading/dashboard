@@ -3,6 +3,7 @@ import { assertEquals, assertMatch } from "jsr:@std/assert";
 import {
     DEFAULT_RISK_CONFIG,
     type ExecutedTrade,
+    formatDisplayVersion,
     type OpenPosition,
     type PeriodSummaryItem,
     RiskConfigSchema,
@@ -314,13 +315,19 @@ Deno.test("useSystemStore - récupère les versions et applique les mises à jou
         assertEquals(store.versions.botOnline, true);
 
         store.handleVersionsUpdated({
-            api: "1.0.0-develop.5",
-            bot: "1.0.1",
-            shared: "1.0.0-develop.4",
+            api: "1.0.0 (build #5)",
+            bot: "1.0.1 (build #9)",
+            shared: "1.0.0 (build #7)",
             botOnline: true,
             updatedAt: 1700000005000,
         });
-        assertEquals(store.versions.bot, "1.0.1");
+        assertEquals(store.versions.api, "1.0.0 (build #5)");
+        assertEquals(store.versions.bot, "1.0.1 (build #9)");
+        assertEquals(formatDisplayVersion(store.versions.api), "v1.0.0 (build #5)");
+        assertEquals(formatDisplayVersion(store.versions.bot), "v1.0.1 (build #9)");
+        assertEquals(formatDisplayVersion(store.versions.shared), "v1.0.0 (build #7)");
+        assertEquals(formatDisplayVersion("v1.0.0 (build #2)"), "v1.0.0 (build #2)");
+        assertEquals(formatDisplayVersion("—"), "");
     } finally {
         api.getSystemVersions = origGetVersions;
     }
