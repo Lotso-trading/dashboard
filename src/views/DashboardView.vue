@@ -167,6 +167,10 @@ onMounted(async () => {
         positionsStore.fetchPositions();
     });
 
+    wsClient.on("whale-trade:created", () => {
+        metricsStore.fetchMetrics();
+    });
+
     wsClient.on("position:updated", (pos) => {
         positionsStore.handlePositionUpdated(pos as OpenPosition);
         metricsStore.fetchMetrics();

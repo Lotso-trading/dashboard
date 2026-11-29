@@ -6,6 +6,7 @@ import type {
     OpenPosition,
     PeriodSummaryQueryParsed,
     PeriodSummaryResponse,
+    RejectionCategory,
     RiskConfig,
     ServiceVersions,
     SyncRequestResponse,
@@ -13,6 +14,8 @@ import type {
     TradesQuery,
     UpdateRiskConfigInput,
     UpdateTargetInput,
+    WhaleTradeBotAction,
+    WhaleTradeResolutionStatus,
 } from "@lotso-trading/shared";
 
 export interface ClosedPositionsRequestParams {
@@ -41,15 +44,48 @@ export interface GlobalMetrics {
     activeTargetsCount: number;
 }
 
+export type PerformanceEventKind =
+    | "BASELINE"
+    | "REPLICATED"
+    | "BOT_CLOSE"
+    | "REJECTED"
+    | "WHALE_ONLY"
+    | "REJECTION_OUTCOME"
+    | "LIVE_VALUATION";
+
 export interface PerformancePoint {
     timestamp: number;
+    eventKind?: PerformanceEventKind;
     tradeId?: string;
+    detectedTradeId?: string;
     side?: "BUY" | "SELL";
     shares?: number;
     price?: number;
     costUsdc?: number;
     targetAddress?: string;
     targetAlias?: string;
+    marketQuestion?: string;
+    outcomeLabel?: string;
+    tradeStatus?: string;
+    botAction?: WhaleTradeBotAction;
+    rejectionReason?: string;
+    rejectionCategory?: RejectionCategory;
+    whaleShares?: number;
+    whaleSizeUsdc?: number;
+    intendedOrderUsdc?: number;
+    intendedShares?: number;
+    resolutionStatus?: WhaleTradeResolutionStatus;
+    potentialPnlUsdc?: number;
+    potentialPnlDeltaUsdc?: number;
+    isUnrealizedPotential?: boolean;
+    whaleTradePnlUsdc?: number;
+    whalePnlDeltaUsdc?: number;
+    whaleInvestedDeltaUsdc?: number;
+    botPnlDeltaUsdc?: number;
+    botInvestedDeltaUsdc?: number;
+    whaleCumulativePnlUsdc?: number;
+    whaleCumulativeInvestedUsdc?: number;
+    botCumulativeInvestedUsdc?: number;
     myCumulativePnlUsdc: number;
     portfolioValueUsdc: number;
     whaleCumulativeUsdc: number;

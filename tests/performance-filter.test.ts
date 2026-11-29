@@ -2,6 +2,9 @@
 import { assertEquals } from "jsr:@std/assert";
 import type { PerformancePoint } from "../src/api/http-client.ts";
 import {
+    ALL_REJECTION_CATEGORIES,
+    buildEnhancedPerformanceSeries,
+    computeRejectionImpactSummary,
     filterPerformancePoints,
     formatTooltipDate,
     formatXTickLabel,
@@ -202,4 +205,164 @@ Deno.test("formatTooltipDate - formate avec heure ou date complète", () => {
     assertEquals(typeof tt3J, "string");
     assertEquals(typeof tt1M, "string");
     assertEquals(typeof ttAll, "string");
+});
+
+Deno.test("buildEnhancedPerformanceSeries & computeRejectionImpactSummary - compare PnL, ROI et rejets filtrés par famille", () => {
+    const t0 = REF_TIME - 4 * 3_600_000;
+    const richPoints: PerformancePoint[] = [
+        {
+            timestamp: t0,
+            eventKind: "BASELINE",
+            myCumulativePnlUsdc: 0,
+            botCumulativeInvestedUsdc: 0,
+            portfolioValueUsdc: 1000,
+            whaleCumulativeUsdc: 0,
+            whaleCumulativePnlUsdc: 0,
+            whaleCumulativeInvestedUsdc: 0,
+        },
+        {
+            timestamp: t0 + 10_000,
+            eventKind: "REPLICATED",
+            tradeId: "b1",
+            detectedTradeId: "d1",
+            side: "BUY",
+            costUsdc: 20,
+            shares: 40,
+            price: 0.5,
+            whaleSizeUsdc: 2000,
+            whaleShares: 4000,
+            targetAddress: "0xWhaleA",
+            targetAlias: "WhaleA",
+            botInvestedDeltaUsdc: 20,
+            whaleInvestedDeltaUsdc: 2000,
+            myCumulativePnlUsdc: 0,
+            botCumulativeInvestedUsdc: 20,
+            portfolioValueUsdc: 1000,
+            whaleCumulativeUsdc: 2000,
+            whaleCumulativePnlUsdc: 0,
+            whaleCumulativeInvestedUsdc: 2000,
+        },
+        {
+            timestamp: t0 + 60_000,
+            eventKind: "BOT_CLOSE",
+            targetAddress: "0xWhaleA",
+            botPnlDeltaUsdc: 20,
+            myCumulativePnlUsdc: 20,
+            botCumulativeInvestedUsdc: 20,
+            portfolioValueUsdc: 1020,
+            whaleCumulativeUsdc: 2000,
+            whaleCumulativePnlUsdc: 0,
+            whaleCumulativeInvestedUsdc: 2000,
+        },
+        // Rejet Capital -> gagnant (+30 manqué)
+        {
+            timestamp: t0 + 120_000,
+            eventKind: "REJECTED",
+            detectedTradeId: "d2",
+            side: "BUY",
+            targetAddress: "0xWhaleA",
+            targetAlias: "WhaleA",
+            rejectionCategory: "CAPITAL_BALANCE",
+            rejectionReason: "SOLDE_INSUFFISANT",
+            intendedOrderUsdc: 30,
+            intendedShares: 60,
+            resolutionStatus: "RESOLVED_WIN",
+            potentialPnlUsdc: 30,
+            whaleSizeUsdc: 500,
+            whaleInvestedDeltaUsdc: 500,
+            myCumulativePnlUsdc: 20,
+            botCumulativeInvestedUsdc: 20,
+            portfolioValueUsdc: 1020,
+            whaleCumulativeUsdc: 2500,
+            whaleCumulativePnlUsdc: 0,
+            whaleCumulativeInvestedUsdc: 2500,
+        },
+        {
+            timestamp: t0 + 200_000,
+            eventKind: "REJECTION_OUTCOME",
+            detectedTradeId: "d2",
+            targetAddress: "0xWhaleA",
+            rejectionCategory: "CAPITAL_BALANCE",
+            resolutionStatus: "RESOLVED_WIN",
+            potentialPnlUsdc: 30,
+            potentialPnlDeltaUsdc: 30,
+            myCumulativePnlUsdc: 20,
+            botCumulativeInvestedUsdc: 20,
+            portfolioValueUsdc: 1020,
+            whaleCumulativeUsdc: 2500,
+            whaleCumulativePnlUsdc: 2000,
+            whaleCumulativeInvestedUsdc: 2500,
+        },
+        // Rejet Slippage -> perdant (-10 évité)
+        {
+            timestamp: t0 + 240_000,
+            eventKind: "REJECTED",
+            detectedTradeId: "d3",
+            side: "BUY",
+            targetAddress: "0xWhaleA",
+            targetAlias: "WhaleA",
+            rejectionCategory: "SLIPPAGE",
+            rejectionReason: "SLIPPAGE_EXCESSIF",
+            intendedOrderUsdc: 10,
+            intendedShares: 20,
+            resolutionStatus: "RESOLVED_LOSS",
+            potentialPnlUsdc: -10,
+            whaleSizeUsdc: 500,
+            whaleInvestedDeltaUsdc: 500,
+            myCumulativePnlUsdc: 20,
+            botCumulativeInvestedUsdc: 20,
+            portfolioValueUsdc: 1020,
+            whaleCumulativeUsdc: 3000,
+            whaleCumulativePnlUsdc: 2000,
+            whaleCumulativeInvestedUsdc: 3000,
+        },
+        {
+            timestamp: t0 + 300_000,
+            eventKind: "REJECTION_OUTCOME",
+            detectedTradeId: "d3",
+            targetAddress: "0xWhaleA",
+            rejectionCategory: "SLIPPAGE",
+            resolutionStatus: "RESOLVED_LOSS",
+            potentialPnlUsdc: -10,
+            potentialPnlDeltaUsdc: -10,
+            myCumulativePnlUsdc: 20,
+            botCumulativeInvestedUsdc: 20,
+            portfolioValueUsdc: 1020,
+            whaleCumulativeUsdc: 3000,
+            whaleCumulativePnlUsdc: 2000,
+            whaleCumulativeInvestedUsdc: 3000,
+        },
+    ];
+
+    // Toutes les catégories activées : Bot +20, Contrefactuel +20 + 30 - 10 = +40
+    const allRes = buildEnhancedPerformanceSeries({
+        rawPoints: richPoints,
+        period: "ALL",
+        selectedWhaleAddress: "ALL",
+        activeRejectionCategories: ALL_REJECTION_CATEGORIES,
+        initialCapital: 1000,
+        referenceTimeMs: REF_TIME,
+    });
+    const lastAll = allRes.points[allRes.points.length - 1];
+    assertEquals(lastAll?.botPnlUsdc, 20);
+    assertEquals(lastAll?.counterfactualPnlUsdc, 40);
+    assertEquals(lastAll?.botRoiPercent, 100); // +20 / 20 = 100%
+
+    // Uniquement CAPITAL_BALANCE cochée -> contrefactuel = +20 + 30 = +50
+    const capOnly = buildEnhancedPerformanceSeries({
+        rawPoints: richPoints,
+        period: "ALL",
+        selectedWhaleAddress: "ALL",
+        activeRejectionCategories: ["CAPITAL_BALANCE"],
+        initialCapital: 1000,
+        referenceTimeMs: REF_TIME,
+    });
+    assertEquals(capOnly.points[capOnly.points.length - 1]?.counterfactualPnlUsdc, 50);
+
+    const summary = computeRejectionImpactSummary(richPoints, "24H", "ALL", REF_TIME);
+    assertEquals(summary.totalCount, 2);
+    assertEquals(summary.missedGainsUsdc, 30);
+    assertEquals(summary.avoidedLossesUsdc, 10);
+    assertEquals(summary.netImpactUsdc, 20);
+    assertEquals(summary.intendedStakeUsdc, 40);
 });
