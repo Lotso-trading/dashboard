@@ -11,6 +11,7 @@ import {
     formatSignedPercent,
     formatTimestampTime,
 } from "../utils/formatters.ts";
+import { buildTimeWindowOptions, TIME_WINDOW_META } from "../utils/time-window-ui.ts";
 import Last24hSummarySection from "./Last24hSummarySection.vue";
 import AppBadge from "./ui/AppBadge.vue";
 import AppIcon from "./ui/AppIcon.vue";
@@ -26,7 +27,6 @@ const metricsStore = useMetricsStore();
 const positionsStore = usePositionsStore();
 const last24hStore = useLast24hSummaryStore();
 
-const selectedPeriod = ref<"24H" | "ALL">("24H");
 const isWalletModalOpen = ref(false);
 const walletModalAction = ref<"DEPOSIT" | "WITHDRAW">("DEPOSIT");
 const isMaxCashInApplying = ref(false);
@@ -38,8 +38,14 @@ const lastRefreshedLabel = computed(() => {
     return formatTimestampTime(ts, true);
 });
 
+const ledgerTotals = computed(() => last24hStore.getTotalsForWindow(last24hStore.ledgerWindow));
+const isLedgerAllTime = computed(() => last24hStore.ledgerWindow === "ALL_TIME");
+const ledgerMeta = computed(() => TIME_WINDOW_META[last24hStore.ledgerWindow]);
+const ledgerPeriodOptions = computed(() => buildTimeWindowOptions());
+
+const summaryMeta = computed(() => TIME_WINDOW_META[last24hStore.summaryWindow]);
 const displayedClosedSummary = computed(() => {
-    const src = selectedPeriod.value === "24H" ? last24hStore.totals24h : last24hStore.totalsAll;
+    const src = last24hStore.getTotalsForWindow(last24hStore.summaryWindow);
     return {
         count: src.count,
         winsCount: src.winCount,
@@ -52,20 +58,15 @@ const displayedClosedSummary = computed(() => {
     };
 });
 
-const periodOptions = computed(() => [
-    {
-        value: "24H" as const,
-        label: "24h",
-        count: last24hStore.totals24h.count,
-        icon: "zap" as const,
-    },
-    {
-        value: "ALL" as const,
-        label: "Tout",
-        count: last24hStore.totalsAll.count,
-        icon: "landmark" as const,
-    },
-]);
+const periodOptions = computed(() =>
+    buildTimeWindowOptions({
+        counts: {
+            "24H": last24hStore.totals24h.count,
+            TODAY: last24hStore.totalsToday.count,
+            ALL_TIME: last24hStore.totalsAll.count,
+        },
+    })
+);
 
 function showFeedback(message: string, tone: "success" | "warning" = "success"): void {
     feedbackMessage.value = message;
@@ -134,13 +135,23 @@ const unrealizedRoiPercent = computed<number>(() => {
     );
 });
 
+const displayedLedgerRealizedPnlUsdc = computed<number>(() =>
+    isLedgerAllTime.value ? totalRealizedPnlUsdc.value : ledgerTotals.value.netPnl
+);
+const displayedLedgerPayoutUsdc = computed<number>(() =>
+    isLedgerAllTime.value ? totalSettledPayoutUsdc.value : ledgerTotals.value.totalPayout
+);
+const displayedLedgerRoiPercent = computed<number>(() =>
+    isLedgerAllTime.value ? overallRoiPercent.value : ledgerTotals.value.roiPercent
+);
+
 onMounted(async () => {
     await last24hStore.loadClosedSummaries();
 });
 </script>
 
 <template>
-  <div class="space-y-8">
+  <div class="space-y-6 sm:space-y-8">
     <!-- En-tête Synthèse -->
     <AppPageHeader
       title="Bilan Financier & Synthèse"
@@ -208,17 +219,26 @@ onMounted(async () => {
 
     <!-- 1. Grand Livre Financier -->
     <div class="space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
         <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 font-mono flex items-center gap-2">
           <AppIcon name="landmark" :size="15" class="text-rose-500" />
-          <span>Grand Livre Financier (Base {{ formatCurrency(initialCapitalUsdc) }})</span>
+          <span>Grand Livre Financier</span>
         </h3>
-        <AppBadge :variant="overallRoiPercent >= 0 ? 'success' : 'danger'" size="sm">
-          ROI Global : {{ formatSignedPercent(overallRoiPercent) }}
-        </AppBadge>
+        <div class="flex flex-wrap items-center gap-2.5">
+          <AppSegmentedFilter
+            :model-value="last24hStore.ledgerWindow"
+            :options="ledgerPeriodOptions"
+            size="xs"
+            @update:model-value="(val) => last24hStore.setLedgerWindow(val)"
+          />
+          <AppBadge :variant="displayedLedgerRoiPercent >= 0 ? 'success' : 'danger'" size="sm">
+            {{ isLedgerAllTime ? "ROI Global" : `ROI (${ledgerMeta.shortLabel})` }} :
+            {{ formatSignedPercent(displayedLedgerRoiPercent) }}
+          </AppBadge>
+        </div>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
         <StatKpiCard
           label="Cash Portefeuille"
           icon="wallet"
@@ -296,37 +316,61 @@ onMounted(async () => {
           label="Bénéfices Encaissés"
           icon="coins"
           icon-class="text-emerald-500"
-          :value="formatSignedCurrency(totalRealizedPnlUsdc)"
+          :value="formatSignedCurrency(displayedLedgerRealizedPnlUsdc)"
           :value-class="
-            totalRealizedPnlUsdc >= 0
+            displayedLedgerRealizedPnlUsdc >= 0
               ? 'text-emerald-600 dark:text-emerald-400'
               : 'text-rose-600 dark:text-rose-400'
           "
+          :badge-text="isLedgerAllTime ? undefined : ledgerMeta.shortLabel"
+          :badge-variant="ledgerMeta.badgeVariant"
         >
           <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-2 space-y-1">
-            <div class="flex items-center justify-between">
-              <span class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-                <AppIcon name="shield" :size="12" />
-                <span>Protégé ({{ 100 - (configStore.config?.profitReinvestmentPercent ?? 50) }}%)</span>
-              </span>
-              <strong class="font-mono text-emerald-600 dark:text-emerald-400">
-                +{{ formatCurrency(sanctuarizedProfitUsdc) }}
-              </strong>
-            </div>
-            <div class="flex items-center justify-between">
-              <span class="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-medium">
-                <AppIcon name="refresh-cw" :size="12" />
-                <span>Réinvesti ({{ configStore.config?.profitReinvestmentPercent ?? 50 }}%)</span>
-              </span>
-              <strong class="font-mono text-blue-600 dark:text-blue-400">
-                +{{ formatCurrency(reinvestedProfitUsdc) }}
-              </strong>
-            </div>
+            <template v-if="isLedgerAllTime">
+              <div class="flex items-center justify-between">
+                <span class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+                  <AppIcon name="shield" :size="12" />
+                  <span>Protégé ({{ 100 - (configStore.config?.profitReinvestmentPercent ?? 50) }}%)</span>
+                </span>
+                <strong class="font-mono text-emerald-600 dark:text-emerald-400">
+                  +{{ formatCurrency(sanctuarizedProfitUsdc) }}
+                </strong>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-medium">
+                  <AppIcon name="refresh-cw" :size="12" />
+                  <span>Réinvesti ({{ configStore.config?.profitReinvestmentPercent ?? 50 }}%)</span>
+                </span>
+                <strong class="font-mono text-blue-600 dark:text-blue-400">
+                  +{{ formatCurrency(reinvestedProfitUsdc) }}
+                </strong>
+              </div>
+            </template>
+            <template v-else>
+              <div class="flex items-center justify-between">
+                <span class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+                  <AppIcon name="trending-up" :size="12" />
+                  <span>Gains bruts ({{ ledgerTotals.winCount }}W)</span>
+                </span>
+                <strong class="font-mono text-emerald-600 dark:text-emerald-400">
+                  +{{ formatCurrency(ledgerTotals.totalGains) }}
+                </strong>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-medium">
+                  <AppIcon name="trending-down" :size="12" />
+                  <span>Pertes ({{ ledgerTotals.lossCount }}L)</span>
+                </span>
+                <strong class="font-mono text-rose-600 dark:text-rose-400">
+                  -{{ formatCurrency(ledgerTotals.totalLosses) }}
+                </strong>
+              </div>
+            </template>
             <div
               class="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between font-mono"
             >
               <span>Total Payouts :</span>
-              <strong class="text-slate-900 dark:text-white">{{ formatCurrency(totalSettledPayoutUsdc) }}</strong>
+              <strong class="text-slate-900 dark:text-white">{{ formatCurrency(displayedLedgerPayoutUsdc) }}</strong>
             </div>
           </div>
         </StatKpiCard>
@@ -336,17 +380,21 @@ onMounted(async () => {
           icon="trending-up"
           icon-class="text-blue-600 dark:text-blue-400"
           :value="formatCurrency(totalPortfolioValueUsdc)"
-          :badge-text="formatSignedPercent(overallRoiPercent)"
-          :badge-variant="overallRoiPercent >= 0 ? 'info' : 'danger'"
+          :badge-text="formatSignedPercent(displayedLedgerRoiPercent)"
+          :badge-variant="displayedLedgerRoiPercent >= 0 ? 'info' : 'danger'"
           border-class="border-2 border-blue-500/40 dark:border-blue-500/50 bg-gradient-to-br from-blue-500/5 via-white to-emerald-500/5 dark:from-blue-950/30 dark:via-[#121721] dark:to-emerald-950/20"
-          :subtitle="`Gain net total : ${formatSignedCurrency(totalPortfolioValueUsdc - initialCapitalUsdc)} USDC`"
+          :subtitle="
+            isLedgerAllTime
+              ? `Gain net total : ${formatSignedCurrency(totalPortfolioValueUsdc - initialCapitalUsdc)} USDC`
+              : `${ledgerMeta.shortLabel} : ${formatSignedCurrency(ledgerTotals.netPnl)} USDC · Total : ${formatSignedCurrency(totalPortfolioValueUsdc - initialCapitalUsdc)} USDC`
+          "
         />
       </div>
     </div>
 
-    <!-- 2. Bilan des Marchés Clôturés & Résolus (24h et Tout sans limite) -->
+    <!-- 2. Bilan des Marchés Clôturés & Résolus (24h, Aujourd'hui et Tout) -->
     <div
-      class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-6 shadow-xs transition-colors"
+      class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xs transition-colors"
     >
       <div
         class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800"
@@ -357,21 +405,22 @@ onMounted(async () => {
             <h3 class="text-base font-bold text-slate-900 dark:text-white">
               Bilan des Marchés Clôturés & Résolus
             </h3>
-            <AppBadge :variant="selectedPeriod === '24H' ? 'success' : 'info'" size="xs">
-              {{ selectedPeriod === "24H" ? "24H" : "HISTORIQUE" }}
+            <AppBadge :variant="summaryMeta.badgeVariant" size="xs">
+              {{ summaryMeta.badgeLabel }}
             </AppBadge>
           </div>
           <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {{
-              selectedPeriod === "24H"
-                ? `${displayedClosedSummary.count} marché(s) résolu(s) sur les 24 dernières heures`
-                : `${displayedClosedSummary.count} marché(s) résolu(s) depuis le début`
-            }}
+            {{ `${displayedClosedSummary.count} marché(s) résolu(s) ${summaryMeta.summaryText}` }}
           </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-3">
-          <AppSegmentedFilter v-model="selectedPeriod" :options="periodOptions" size="xs" />
+          <AppSegmentedFilter
+            :model-value="last24hStore.summaryWindow"
+            :options="periodOptions"
+            size="xs"
+            @update:model-value="(val) => last24hStore.setSummaryWindow(val)"
+          />
 
           <div class="flex items-center gap-3 text-xs font-mono whitespace-nowrap">
             <span class="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 font-semibold">
@@ -387,8 +436,8 @@ onMounted(async () => {
       </div>
 
       <!-- Barre de répartition W/L -->
-      <div class="mt-5 space-y-2">
-        <div class="flex justify-between text-xs font-mono text-slate-500 dark:text-slate-400">
+      <div class="mt-4 sm:mt-5 space-y-2">
+        <div class="flex flex-wrap justify-between gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
           <span>
             Taux de réussite :
             <strong class="text-emerald-600 dark:text-emerald-400 font-bold text-sm">
@@ -425,23 +474,23 @@ onMounted(async () => {
       </div>
 
       <!-- 4 chiffres clés du bilan -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6 pt-5 border-t border-slate-100 dark:border-slate-800/60 text-xs">
-        <div class="bg-slate-50 dark:bg-slate-950/40 p-3 rounded-xl border border-slate-200/60 dark:border-slate-800/40">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-4 mt-4 sm:mt-6 pt-4 sm:pt-5 border-t border-slate-100 dark:border-slate-800/60 text-xs">
+        <div class="bg-slate-50 dark:bg-slate-950/40 p-2.5 sm:p-3 rounded-xl border border-slate-200/60 dark:border-slate-800/40">
           <span class="text-slate-500 dark:text-slate-400 block text-[11px]">Mises Engagées</span>
-          <span class="text-base font-bold font-mono text-slate-900 dark:text-white">
+          <span class="text-sm sm:text-base font-bold font-mono text-slate-900 dark:text-white">
             {{ formatCurrency(displayedClosedSummary.totalInvestedClosedUsdc) }}
           </span>
         </div>
-        <div class="bg-slate-50 dark:bg-slate-950/40 p-3 rounded-xl border border-slate-200/60 dark:border-slate-800/40">
+        <div class="bg-slate-50 dark:bg-slate-950/40 p-2.5 sm:p-3 rounded-xl border border-slate-200/60 dark:border-slate-800/40">
           <span class="text-slate-500 dark:text-slate-400 block text-[11px]">Total Racheté</span>
-          <span class="text-base font-bold font-mono text-slate-900 dark:text-white">
+          <span class="text-sm sm:text-base font-bold font-mono text-slate-900 dark:text-white">
             {{ formatCurrency(displayedClosedSummary.totalSettledPayoutUsdc) }}
           </span>
         </div>
-        <div class="bg-slate-50 dark:bg-slate-950/40 p-3 rounded-xl border border-slate-200/60 dark:border-slate-800/40">
+        <div class="bg-slate-50 dark:bg-slate-950/40 p-2.5 sm:p-3 rounded-xl border border-slate-200/60 dark:border-slate-800/40">
           <span class="text-slate-500 dark:text-slate-400 block text-[11px]">Bénéfice Net</span>
           <span
-            class="text-base font-bold font-mono"
+            class="text-sm sm:text-base font-bold font-mono"
             :class="
               displayedClosedSummary.totalRealizedPnlUsdc >= 0
                 ? 'text-emerald-600 dark:text-emerald-400'
@@ -451,10 +500,10 @@ onMounted(async () => {
             {{ formatSignedCurrency(displayedClosedSummary.totalRealizedPnlUsdc) }}
           </span>
         </div>
-        <div class="bg-slate-50 dark:bg-slate-950/40 p-3 rounded-xl border border-slate-200/60 dark:border-slate-800/40">
+        <div class="bg-slate-50 dark:bg-slate-950/40 p-2.5 sm:p-3 rounded-xl border border-slate-200/60 dark:border-slate-800/40">
           <span class="text-slate-500 dark:text-slate-400 block text-[11px]">Rendement Clôtures</span>
           <span
-            class="text-base font-bold font-mono"
+            class="text-sm sm:text-base font-bold font-mono"
             :class="
               displayedClosedSummary.roiClosedPercent >= 0
                 ? 'text-emerald-600 dark:text-emerald-400'
@@ -467,7 +516,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- 3. Tableau paginé des résolutions (24h / Tout) -->
+    <!-- 3. Tableau paginé des résolutions (24h / Aujourd'hui / Tout) -->
     <Last24hSummarySection :hide-kpis="true" @navigate="(tab) => emit('navigate', tab)" />
 
     <WalletAdjustmentModal

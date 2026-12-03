@@ -1,5 +1,7 @@
 import type { OpenPosition } from "@lotso-trading/shared";
 
+export type TimeWindowScope = "24H" | "TODAY" | "ALL_TIME";
+
 export interface ClosedPositionsTotals {
     count: number;
     totalInvested: number;
@@ -26,17 +28,63 @@ export function toMs(timestamp?: number): number {
 }
 
 /**
+ * Retourne le timestamp Unix (ms) du début du jour en cours (00:00:00.000 heure locale).
+ */
+export function getStartOfCurrentDayMs(referenceTimeMs: number = Date.now()): number {
+    const startOfDay = new Date(referenceTimeMs);
+    startOfDay.setHours(0, 0, 0, 0);
+    return startOfDay.getTime();
+}
+
+/**
+ * Calcule la borne temporelle inférieure (ms) d'une fenêtre, ou undefined pour ALL_TIME.
+ */
+export function getTimeWindowSinceMs(
+    scope: TimeWindowScope,
+    referenceTimeMs: number = Date.now()
+): number | undefined {
+    if (scope === "24H") {
+        return referenceTimeMs - 24 * 60 * 60 * 1000;
+    }
+    if (scope === "TODAY") {
+        return getStartOfCurrentDayMs(referenceTimeMs);
+    }
+    return undefined;
+}
+
+function filterPositionsSince(
+    positions: OpenPosition[],
+    windowStartMs: number,
+    referenceTimeMs: number
+): OpenPosition[] {
+    return positions.filter((p: OpenPosition): boolean => {
+        const time = toMs(p.closedAt) || toMs(p.updatedAt);
+        return time >= windowStartMs && time <= referenceTimeMs;
+    });
+}
+
+/**
  * Filtre les positions clôturées au cours des dernières 24 heures.
  */
 export function filterPositionsLast24h(
     positions: OpenPosition[],
     referenceTimeMs: number = Date.now()
 ): OpenPosition[] {
-    const windowStartMs = referenceTimeMs - 24 * 60 * 60 * 1000;
-    return positions.filter((p: OpenPosition): boolean => {
-        const time = toMs(p.closedAt) || toMs(p.updatedAt);
-        return time >= windowStartMs && time <= referenceTimeMs;
-    });
+    return filterPositionsSince(positions, referenceTimeMs - 24 * 60 * 60 * 1000, referenceTimeMs);
+}
+
+/**
+ * Filtre les positions clôturées depuis le début du jour en cours (00:00 heure locale).
+ */
+export function filterPositionsCurrentDay(
+    positions: OpenPosition[],
+    referenceTimeMs: number = Date.now()
+): OpenPosition[] {
+    return filterPositionsSince(
+        positions,
+        getStartOfCurrentDayMs(referenceTimeMs),
+        referenceTimeMs
+    );
 }
 
 /**

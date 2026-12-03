@@ -120,7 +120,7 @@ onMounted(async () => {
   >
     <!-- Header -->
     <div
-      class="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3"
+      class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3"
     >
       <div>
         <div class="flex items-center flex-wrap gap-2">
@@ -137,21 +137,23 @@ onMounted(async () => {
         </p>
       </div>
 
-      <AppSegmentedFilter
-        :model-value="tradesStore.filterStatus"
-        :options="statusOptions"
-        size="xs"
-        @update:model-value="(val) => tradesStore.setStatusFilter(val)"
-      />
+      <div class="max-w-full overflow-x-auto">
+        <AppSegmentedFilter
+          :model-value="tradesStore.filterStatus"
+          :options="statusOptions"
+          size="xs"
+          @update:model-value="(val) => tradesStore.setStatusFilter(val)"
+        />
+      </div>
     </div>
 
     <!-- Barre de filtres avancés (masquable/allégée en mode compact) -->
     <div
       v-if="!props.compact"
-      class="px-5 sm:px-6 py-3 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-950/30 flex flex-wrap items-center gap-2.5 text-xs"
+      class="px-4 sm:px-6 py-3 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-950/30 flex flex-wrap items-center gap-2.5 text-xs"
     >
       <!-- Recherche -->
-      <div class="relative flex-1 min-w-[200px] max-w-xs">
+      <div class="relative w-full sm:flex-1 sm:min-w-[200px] sm:max-w-xs">
         <AppIcon
           name="search"
           :size="14"
@@ -171,7 +173,7 @@ onMounted(async () => {
         :value="tradesStore.filterSide"
         @change="(e) => tradesStore.setSideFilter((e.target as HTMLSelectElement).value as TradeSideFilter)"
         aria-label="Filtrer par sens"
-        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:border-rose-500 cursor-pointer"
+        class="flex-1 min-w-[130px] sm:flex-none bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:border-rose-500 cursor-pointer"
       >
         <option value="ALL">Sens : Tous</option>
         <option value="BUY">Achats (BUY)</option>
@@ -183,7 +185,7 @@ onMounted(async () => {
         :value="tradesStore.filterTargetAddress"
         @change="(e) => tradesStore.setTargetFilter((e.target as HTMLSelectElement).value)"
         aria-label="Filtrer par baleine"
-        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:border-rose-500 cursor-pointer max-w-[180px]"
+        class="flex-1 min-w-[140px] sm:flex-none sm:max-w-[180px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:border-rose-500 cursor-pointer"
       >
         <option value="ALL">Baleines : Toutes</option>
         <option v-for="t in targetsStore.targets" :key="t.id" :value="t.address">
@@ -196,7 +198,7 @@ onMounted(async () => {
         :value="tradesStore.filterMode"
         @change="(e) => tradesStore.setModeFilter((e.target as HTMLSelectElement).value as TradeModeFilter)"
         aria-label="Filtrer par mode"
-        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:border-rose-500 cursor-pointer"
+        class="flex-1 min-w-[130px] sm:flex-none bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:border-rose-500 cursor-pointer"
       >
         <option value="ALL">Mode : Tous</option>
         <option value="DRY_RUN">Simulation</option>

@@ -114,10 +114,10 @@ async function handleResetSimulation(): Promise<void> {
     </div>
 
     <!-- 4 Cartes Bento -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
       <!-- 1. Valeur Totale -->
       <div
-        class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-5 shadow-xs hover:border-blue-400 dark:hover:border-blue-500/40 transition-all flex flex-col justify-between"
+        class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-5 shadow-xs hover:border-blue-400 dark:hover:border-blue-500/40 transition-all flex flex-col justify-between"
       >
         <div>
           <div class="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 mb-2">
@@ -126,7 +126,7 @@ async function handleResetSimulation(): Promise<void> {
               Base {{ formatCurrency(initialCapitalUsdc, 0) }}
             </AppBadge>
           </div>
-          <div class="text-3xl font-bold font-mono text-slate-900 dark:text-white tracking-tight">
+          <div class="text-2xl xl:text-3xl font-bold font-mono text-slate-900 dark:text-white tracking-tight">
             {{ formatCurrency(totalPortfolioValueUsdc) }}
           </div>
         </div>
@@ -141,7 +141,7 @@ async function handleResetSimulation(): Promise<void> {
 
       <!-- 2. Cash Portefeuille & Utilisable Bot -->
       <div
-        class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-5 shadow-xs hover:border-emerald-400 dark:hover:border-emerald-500/40 transition-all flex flex-col justify-between"
+        class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-5 shadow-xs hover:border-emerald-400 dark:hover:border-emerald-500/40 transition-all flex flex-col justify-between"
       >
         <div>
           <div class="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 mb-2">
@@ -154,7 +154,7 @@ async function handleResetSimulation(): Promise<void> {
             </AppBadge>
           </div>
           <div
-            class="text-3xl font-bold font-mono tracking-tight"
+            class="text-2xl xl:text-3xl font-bold font-mono tracking-tight"
             :class="
               isWalletDepleted
                 ? 'text-rose-600 dark:text-rose-400'
@@ -208,7 +208,7 @@ async function handleResetSimulation(): Promise<void> {
 
       <!-- 3. Positions en Cours -->
       <div
-        class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-5 shadow-xs hover:border-sky-400 dark:hover:border-sky-500/40 transition-all flex flex-col justify-between"
+        class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-5 shadow-xs hover:border-sky-400 dark:hover:border-sky-500/40 transition-all flex flex-col justify-between"
       >
         <div>
           <div class="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 mb-2">
@@ -217,7 +217,7 @@ async function handleResetSimulation(): Promise<void> {
               {{ positionsStore.positions.length }} marchés
             </AppBadge>
           </div>
-          <div class="text-3xl font-bold font-mono text-slate-900 dark:text-white tracking-tight">
+          <div class="text-2xl xl:text-3xl font-bold font-mono text-slate-900 dark:text-white tracking-tight">
             {{ formatCurrency(positionsStore.totalInvestedUsdc) }}
           </div>
         </div>
@@ -236,7 +236,7 @@ async function handleResetSimulation(): Promise<void> {
 
       <!-- 4. Efficacité & Win Rate -->
       <div
-        class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-5 shadow-xs hover:border-rose-400 dark:hover:border-rose-500/40 transition-all flex flex-col justify-between"
+        class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-5 shadow-xs hover:border-rose-400 dark:hover:border-rose-500/40 transition-all flex flex-col justify-between"
       >
         <div>
           <div class="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 mb-2">
@@ -246,7 +246,7 @@ async function handleResetSimulation(): Promise<void> {
             </AppBadge>
           </div>
           <div class="flex items-baseline gap-2">
-            <span class="text-3xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tracking-tight">
+            <span class="text-2xl xl:text-3xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tracking-tight">
               {{ effectiveWinRate }}
             </span>
             <span class="text-xs text-slate-500 dark:text-slate-400 font-mono font-semibold">Win Rate</span>

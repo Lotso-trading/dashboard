@@ -109,7 +109,7 @@ async function handleDelete(id: string, alias: string): Promise<void> {
   >
     <!-- Header -->
     <div
-      class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4"
+      class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 sm:gap-4"
     >
       <div>
         <div class="flex items-center flex-wrap gap-2.5">
@@ -165,12 +165,15 @@ async function handleDelete(id: string, alias: string): Promise<void> {
     </div>
 
     <!-- VUE CARTES -->
-    <div v-if="viewMode === 'CARDS'" class="p-6">
-      <div v-if="paginatedItems.length > 0" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div v-if="viewMode === 'CARDS'" class="p-4 sm:p-6">
+      <div
+        v-if="paginatedItems.length > 0"
+        class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3.5 sm:gap-4"
+      >
         <div
           v-for="target in paginatedItems"
           :key="target.id"
-          class="bg-slate-50/70 dark:bg-white/[0.02] border border-slate-200/90 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/[0.12] rounded-2xl p-5 space-y-4 transition-all flex flex-col justify-between group shadow-xs hover:shadow-md"
+          class="bg-slate-50/70 dark:bg-white/[0.02] border border-slate-200/90 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/[0.12] rounded-2xl p-4 sm:p-5 space-y-3.5 sm:space-y-4 transition-all flex flex-col justify-between group shadow-xs hover:shadow-md"
         >
           <!-- En-tête carte -->
           <div class="flex items-start justify-between gap-3">
@@ -265,7 +268,7 @@ async function handleDelete(id: string, alias: string): Promise<void> {
 
           <!-- 4 Métriques -->
           <div
-            class="grid grid-cols-4 gap-1.5 bg-white dark:bg-black/30 p-2.5 rounded-xl border border-slate-200/80 dark:border-white/[0.04] text-center font-mono"
+            class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-1.5 bg-white dark:bg-black/30 p-2.5 rounded-xl border border-slate-200/80 dark:border-white/[0.04] text-center font-mono"
           >
             <div>
               <div class="text-[10px] text-slate-400 font-sans">Trades</div>
@@ -281,13 +284,13 @@ async function handleDelete(id: string, alias: string): Promise<void> {
                 <span class="text-rose-600 dark:text-rose-400">{{ targetsPerformance.get(target.id)?.losses ?? 0 }}L</span>
               </div>
             </div>
-            <div class="border-l border-slate-200/80 dark:border-white/[0.04]">
+            <div class="pt-2 sm:pt-0 border-t sm:border-t-0 sm:border-l border-slate-200/80 dark:border-white/[0.04]">
               <div class="text-[10px] text-slate-400 font-sans">Volume</div>
               <div class="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
                 {{ formatCurrency(targetsPerformance.get(target.id)?.volume, 0) }}
               </div>
             </div>
-            <div class="border-l border-slate-200/80 dark:border-white/[0.04]">
+            <div class="pt-2 sm:pt-0 border-t sm:border-t-0 border-l border-slate-200/80 dark:border-white/[0.04]">
               <div class="text-[10px] text-slate-400 font-sans">PnL</div>
               <div
                 class="text-xs font-bold mt-0.5"
@@ -355,7 +358,7 @@ async function handleDelete(id: string, alias: string): Promise<void> {
           <tr
             class="border-b border-slate-200 dark:border-slate-800/60 bg-slate-50/70 dark:bg-[#0B0E14]/50 text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider text-[11px]"
           >
-            <th class="py-3 px-6 whitespace-nowrap">Baleine / Alias</th>
+            <th class="py-3 px-4 sm:px-6 whitespace-nowrap">Baleine / Alias</th>
             <th class="py-3 px-4 whitespace-nowrap">Statut</th>
             <th class="py-3 px-4 whitespace-nowrap">Poids</th>
             <th class="py-3 px-4 whitespace-nowrap">Plafond</th>
@@ -388,7 +391,7 @@ async function handleDelete(id: string, alias: string): Promise<void> {
               :sort-order="sortOrder"
               @sort="toggleSort"
             />
-            <th class="py-3 px-6 text-right whitespace-nowrap">Actions</th>
+            <th class="py-3 px-4 sm:px-6 text-right whitespace-nowrap">Actions</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-slate-800/40 text-slate-700 dark:text-slate-200">
@@ -397,7 +400,7 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             :key="target.id"
             class="hover:bg-slate-50/80 dark:hover:bg-slate-800/20 transition group"
           >
-            <td class="py-3 px-6 whitespace-nowrap">
+            <td class="py-3 px-4 sm:px-6 whitespace-nowrap">
               <div class="flex items-center gap-2.5">
                 <div
                   class="h-7 w-7 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center font-bold text-blue-600 dark:text-blue-400 text-xs shrink-0"
@@ -500,7 +503,7 @@ async function handleDelete(id: string, alias: string): Promise<void> {
               {{ formatSignedCurrency(targetsPerformance.get(target.id)?.realizedPnl) }}
             </td>
 
-            <td class="py-3 px-6 text-right whitespace-nowrap">
+            <td class="py-3 px-4 sm:px-6 text-right whitespace-nowrap">
               <div class="inline-flex items-center justify-end gap-1">
                 <button
                   type="button"

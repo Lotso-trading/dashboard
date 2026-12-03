@@ -151,7 +151,7 @@ onMounted(async () => {
   >
     <!-- Barre d'actions supérieure -->
     <div
-      class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4"
+      class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 sm:gap-4"
     >
       <div>
         <div class="flex items-center flex-wrap gap-2.5">
@@ -198,7 +198,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="p-6 space-y-6">
+    <div class="p-4 sm:p-6 space-y-4 sm:space-y-6">
       <!-- Notification de synchronisation -->
       <div
         v-if="syncMessage"
@@ -224,7 +224,7 @@ onMounted(async () => {
       </div>
 
       <!-- 4 KPIs synthétiques -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
         <StatKpiCard
           label="Capital Engagé"
           icon="briefcase"
@@ -296,11 +296,14 @@ onMounted(async () => {
 
       <!-- VUE CARTES -->
       <div v-if="viewMode === 'CARDS'">
-        <div v-if="paginatedItems.length > 0" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div
+          v-if="paginatedItems.length > 0"
+          class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3.5 sm:gap-4"
+        >
           <div
             v-for="position in paginatedItems"
             :key="position.id"
-            class="bg-slate-50/70 dark:bg-white/[0.02] hover:bg-slate-100/60 dark:hover:bg-white/[0.04] border border-slate-200/90 dark:border-white/[0.07] rounded-2xl p-5 space-y-4 transition flex flex-col justify-between shadow-xs"
+            class="bg-slate-50/70 dark:bg-white/[0.02] hover:bg-slate-100/60 dark:hover:bg-white/[0.04] border border-slate-200/90 dark:border-white/[0.07] rounded-2xl p-4 sm:p-5 space-y-3.5 sm:space-y-4 transition flex flex-col justify-between shadow-xs"
           >
             <!-- Top Row -->
             <div class="flex items-center justify-between gap-2">

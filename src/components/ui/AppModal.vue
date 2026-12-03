@@ -33,12 +33,12 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+    class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs"
     @click.self="emit('close')"
   >
     <div
       :class="[
-        'bg-white dark:bg-[#121721] border border-slate-200 dark:border-slate-700/80 rounded-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl relative transition-colors',
+        'bg-white dark:bg-[#121721] border border-slate-200 dark:border-slate-700/80 rounded-2xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-2xl relative transition-colors',
         maxWidthClass,
       ]"
     >

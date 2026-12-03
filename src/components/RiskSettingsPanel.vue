@@ -345,7 +345,7 @@ async function handleSave(): Promise<void> {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="space-y-4 sm:space-y-6">
     <!-- En-tête de la page -->
     <AppPageHeader
       title="Paramètres du Bot & Gestion du Risque"
@@ -500,12 +500,12 @@ async function handleSave(): Promise<void> {
       </div>
     </div>
 
-    <form @submit.prevent="handleSave" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <form @submit.prevent="handleSave" class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
       <!-- COLONNE GAUCHE : Formulaire Structuré -->
-      <div class="lg:col-span-8 space-y-5">
+      <div class="lg:col-span-8 space-y-4 sm:space-y-5">
         <!-- CARTE 1 : Stratégie de Taille d'Ordre -->
         <section
-          class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-5 shadow-xs space-y-4"
+          class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4"
         >
           <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
             <div class="flex items-center gap-2">
@@ -737,7 +737,7 @@ async function handleSave(): Promise<void> {
 
         <!-- CARTE 2 : Budget & Protection des Gains -->
         <section
-          class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-5 shadow-xs space-y-4"
+          class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4"
         >
           <div class="flex items-center gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
             <AppIcon name="shield" :size="16" class="text-emerald-500" />
@@ -894,7 +894,7 @@ async function handleSave(): Promise<void> {
 
         <!-- CARTE 3 : Plafonds d'Exposition & Garde-fous -->
         <section
-          class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-5 shadow-xs space-y-4"
+          class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4"
         >
           <div class="flex items-center gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
             <AppIcon name="briefcase" :size="16" class="text-indigo-500" />
@@ -1039,7 +1039,7 @@ async function handleSave(): Promise<void> {
 
         <!-- CARTE 4 : Filtres de Marché, Rythme & Sorties -->
         <section
-          class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-5 shadow-xs space-y-4"
+          class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4"
         >
           <div class="flex items-center gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
             <AppIcon name="filter" :size="16" class="text-amber-500" />

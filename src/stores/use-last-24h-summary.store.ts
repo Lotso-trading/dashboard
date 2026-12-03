@@ -4,10 +4,43 @@ import { ref } from "vue";
 import { api } from "../api/http-client.ts";
 import { DEFAULT_PAGE_SIZE } from "../composables/use-pagination.ts";
 import { isClosedPositionWin } from "../utils/closed-outcome.ts";
-import { toMs } from "../utils/positions-summary.ts";
+import { getTimeWindowSinceMs, type TimeWindowScope, toMs } from "../utils/positions-summary.ts";
 
-export type TimeWindowScope = "24H" | "ALL_TIME";
+export type { TimeWindowScope };
 export type PositionFilterStatus = "ALL" | "WIN" | "LOSS" | "CANCELLED";
+
+const DEFAULT_TIME_WINDOW: TimeWindowScope = "TODAY";
+const STORAGE_KEY_TABLE_WINDOW = "pm_synthesis_table_window";
+const STORAGE_KEY_SUMMARY_WINDOW = "pm_synthesis_summary_window";
+const STORAGE_KEY_LEDGER_WINDOW = "pm_synthesis_ledger_window";
+
+function isValidTimeWindow(value: string | null): value is TimeWindowScope {
+    return value === "24H" || value === "TODAY" || value === "ALL_TIME";
+}
+
+function readStoredTimeWindow(
+    storageKey: string,
+    fallback: TimeWindowScope = DEFAULT_TIME_WINDOW
+): TimeWindowScope {
+    try {
+        const storage = globalThis.localStorage;
+        if (!storage) return fallback;
+        const saved = storage.getItem(storageKey);
+        return isValidTimeWindow(saved) ? saved : fallback;
+    } catch {
+        return fallback;
+    }
+}
+
+function writeStoredTimeWindow(storageKey: string, value: TimeWindowScope): void {
+    try {
+        const storage = globalThis.localStorage;
+        if (!storage) return;
+        storage.setItem(storageKey, value);
+    } catch {
+        // Ignore les environnements sans localStorage (SSR / Deno sans --location)
+    }
+}
 
 export function createEmptyClosedTotals(): ClosedPositionsTotals {
     return {
@@ -35,32 +68,45 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
     const totalPages = ref(1);
     const isLoading = ref(false);
 
-    const timeWindow = ref<TimeWindowScope>("24H");
+    const timeWindow = ref<TimeWindowScope>(readStoredTimeWindow(STORAGE_KEY_TABLE_WINDOW));
+    const summaryWindow = ref<TimeWindowScope>(readStoredTimeWindow(STORAGE_KEY_SUMMARY_WINDOW));
+    const ledgerWindow = ref<TimeWindowScope>(readStoredTimeWindow(STORAGE_KEY_LEDGER_WINDOW));
     const filterStatus = ref<PositionFilterStatus>("ALL");
 
-    // Agrégations globales exactes (non plafonnées à 100) pour le Scoreboard 24h vs Tout
+    // Agrégations globales exactes (non plafonnées à 100) pour 24h / Aujourd'hui / Tout
     const totals24h = ref<ClosedPositionsTotals>(createEmptyClosedTotals());
+    const totalsToday = ref<ClosedPositionsTotals>(createEmptyClosedTotals());
     const totalsAll = ref<ClosedPositionsTotals>(createEmptyClosedTotals());
     const currentTotals = ref<ClosedPositionsTotals>(createEmptyClosedTotals());
 
     function getSinceTimestamp(): number | undefined {
-        if (timeWindow.value === "24H") {
-            return Date.now() - 24 * 60 * 60 * 1000;
-        }
-        return undefined;
+        return getTimeWindowSinceMs(timeWindow.value);
+    }
+
+    function getTotalsForWindow(window: TimeWindowScope): ClosedPositionsTotals {
+        if (window === "24H") return totals24h.value;
+        if (window === "TODAY") return totalsToday.value;
+        return totalsAll.value;
     }
 
     async function loadClosedSummaries(): Promise<void> {
         try {
-            const since24h = Date.now() - 24 * 60 * 60 * 1000;
-            const [res24h, resAll] = await Promise.all([
+            const nowMs = Date.now();
+            const since24h = getTimeWindowSinceMs("24H", nowMs);
+            const sinceToday = getTimeWindowSinceMs("TODAY", nowMs);
+            const [res24h, resToday, resAll] = await Promise.all([
                 api.getClosedSummary(since24h),
+                api.getClosedSummary(sinceToday),
                 api.getClosedSummary(),
             ]);
             totals24h.value = res24h;
+            totalsToday.value = resToday;
             totalsAll.value = resAll;
         } catch (err: unknown) {
-            console.warn("[Last24hSummaryStore] Erreur chargement bilans 24h/Tout:", err);
+            console.warn(
+                "[Last24hSummaryStore] Erreur chargement bilans 24h/Aujourd'hui/Tout:",
+                err
+            );
         }
     }
 
@@ -69,7 +115,10 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
         window?: TimeWindowScope,
         status?: PositionFilterStatus
     ): Promise<void> {
-        if (window !== undefined) timeWindow.value = window;
+        if (window !== undefined) {
+            timeWindow.value = window;
+            writeStoredTimeWindow(STORAGE_KEY_TABLE_WINDOW, window);
+        }
         if (status !== undefined) filterStatus.value = status;
 
         isLoading.value = true;
@@ -93,6 +142,8 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
             if (filterStatus.value === "ALL") {
                 if (timeWindow.value === "24H") {
                     totals24h.value = currentTotals.value;
+                } else if (timeWindow.value === "TODAY") {
+                    totalsToday.value = currentTotals.value;
                 } else {
                     totalsAll.value = currentTotals.value;
                 }
@@ -125,6 +176,18 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
         await loadPage(1, newWindow, filterStatus.value);
     }
 
+    function setSummaryWindow(newWindow: TimeWindowScope): void {
+        if (summaryWindow.value === newWindow) return;
+        summaryWindow.value = newWindow;
+        writeStoredTimeWindow(STORAGE_KEY_SUMMARY_WINDOW, newWindow);
+    }
+
+    function setLedgerWindow(newWindow: TimeWindowScope): void {
+        if (ledgerWindow.value === newWindow) return;
+        ledgerWindow.value = newWindow;
+        writeStoredTimeWindow(STORAGE_KEY_LEDGER_WINDOW, newWindow);
+    }
+
     async function setFilterStatus(newStatus: PositionFilterStatus): Promise<void> {
         if (filterStatus.value === newStatus) return;
         await loadPage(1, timeWindow.value, newStatus);
@@ -141,10 +204,10 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
 
         if (!matchesStatus) return;
 
-        if (timeWindow.value === "24H") {
+        const sinceMs = getTimeWindowSinceMs(timeWindow.value);
+        if (sinceMs !== undefined) {
             const timeMs = toMs(closedPos.closedAt) || toMs(closedPos.updatedAt);
-            const isWithin24h = timeMs >= Date.now() - 24 * 60 * 60 * 1000;
-            if (!isWithin24h) return;
+            if (timeMs < sinceMs) return;
         }
 
         if (page.value !== 1) {
@@ -174,16 +237,22 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
         totalPages,
         isLoading,
         timeWindow,
+        summaryWindow,
+        ledgerWindow,
         filterStatus,
         totals24h,
+        totalsToday,
         totalsAll,
         currentTotals,
+        getTotalsForWindow,
         loadClosedSummaries,
         loadPage,
         loadInitial,
         setPage,
         setPageSize,
         setTimeWindow,
+        setSummaryWindow,
+        setLedgerWindow,
         setFilterStatus,
         handlePositionClosed,
     };

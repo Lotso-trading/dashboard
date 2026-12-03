@@ -11,7 +11,7 @@ defineProps<{
 
 <template>
   <div
-    class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200 dark:border-slate-800 transition-colors"
+    class="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 pb-4 sm:pb-5 border-b border-slate-200 dark:border-slate-800 transition-colors"
   >
     <div class="min-w-0">
       <slot name="before-title" />
@@ -35,7 +35,7 @@ defineProps<{
       </p>
     </div>
 
-    <div v-if="$slots.actions" class="flex flex-wrap items-center gap-2.5 shrink-0">
+    <div v-if="$slots.actions" class="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full md:w-auto shrink-0">
       <slot name="actions" />
     </div>
   </div>

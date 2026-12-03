@@ -6,12 +6,12 @@ import type {
     ServiceVersions,
     TargetTrader,
 } from "@lotso-trading/shared";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { wsClient } from "../api/websocket-client.ts";
 import FinancialSynthesisView from "../components/FinancialSynthesisView.vue";
 import LiveActivityFeed from "../components/LiveActivityFeed.vue";
 import MetricsGrid from "../components/MetricsGrid.vue";
-import PerformanceChart from "../components/PerformanceChart.vue";
+import PerformanceCockpit from "../components/PerformanceCockpit.vue";
 import PositionsTable from "../components/PositionsTable.vue";
 import RiskSettingsPanel from "../components/RiskSettingsPanel.vue";
 import TargetsFollowTable from "../components/TargetsFollowTable.vue";
@@ -39,10 +39,29 @@ export type DashboardTab =
     | "RISK";
 
 const currentTab = ref<DashboardTab>("SYNTHESIS");
+const navRef = ref<HTMLElement | null>(null);
+
+function scrollActiveTabIntoView(): void {
+    if (typeof document === "undefined") return;
+    void nextTick(() => {
+        const activeBtn = navRef.value?.querySelector<HTMLElement>(
+            `[data-tab-id="${currentTab.value}"]`
+        );
+        if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
+            activeBtn.scrollIntoView({
+                behavior: "smooth",
+                inline: "nearest",
+                block: "nearest",
+            });
+        }
+    });
+}
 
 function setTab(tab: DashboardTab): void {
     currentTab.value = tab;
     updateHash(tab);
+    ensureOverviewDashboardLoaded();
+    scrollActiveTabIntoView();
 }
 
 function updateHash(tab: DashboardTab): void {
@@ -62,7 +81,7 @@ function updateHash(tab: DashboardTab): void {
     }
 }
 
-function syncTabFromHash(): void {
+function syncTabFromHash(shouldLazyFetch = true): void {
     if (typeof window === "undefined") return;
     const hash = window.location.hash.toLowerCase();
     if (
@@ -87,6 +106,14 @@ function syncTabFromHash(): void {
     } else if (hash === "#synthesis") {
         currentTab.value = "SYNTHESIS";
     }
+    if (shouldLazyFetch) {
+        ensureOverviewDashboardLoaded();
+    }
+    scrollActiveTabIntoView();
+}
+
+function onHashChange(): void {
+    syncTabFromHash(true);
 }
 
 const metricsStore = useMetricsStore();
@@ -109,17 +136,24 @@ const tabs = computed<
     Array<{
         id: DashboardTab;
         label: string;
+        shortLabel: string;
         icon: IconName;
         count?: number;
         brandCount?: boolean;
     }>
 >(() => [
-    { id: "SYNTHESIS", label: "Synthèse", icon: "gem" },
-    { id: "PERIOD_SUMMARY", label: "Bilans Périodiques", icon: "calendar-range" },
-    { id: "OVERVIEW", label: "Cockpit", icon: "bar-chart" },
+    { id: "SYNTHESIS", label: "Synthèse", shortLabel: "Synthèse", icon: "gem" },
+    {
+        id: "PERIOD_SUMMARY",
+        label: "Bilans Périodiques",
+        shortLabel: "Bilans",
+        icon: "calendar-range",
+    },
+    { id: "OVERVIEW", label: "Cockpit", shortLabel: "Cockpit", icon: "bar-chart" },
     {
         id: "TARGETS",
         label: "Radars & Cibles",
+        shortLabel: "Cibles",
         icon: "target",
         count: targetsStore.targets.length,
         brandCount: true,
@@ -127,24 +161,36 @@ const tabs = computed<
     {
         id: "POSITIONS",
         label: "Positions Infiltrées",
+        shortLabel: "Positions",
         icon: "layers",
         count: positionsStore.positions.length,
     },
     {
         id: "CLOSED_JOURNAL",
         label: "Journal Clôturé",
+        shortLabel: "Clôturées",
         icon: "scroll-text",
         count: totalClosedCount.value,
     },
-    { id: "FEED", label: "Journal Furtif", icon: "zap" },
-    { id: "RISK", label: "Protocole & Risque", icon: "settings" },
+    { id: "FEED", label: "Journal Furtif", shortLabel: "Activité", icon: "zap" },
+    { id: "RISK", label: "Protocole & Risque", shortLabel: "Risque", icon: "settings" },
 ]);
 
-onMounted(async () => {
-    syncTabFromHash();
-    window.addEventListener("hashchange", syncTabFromHash);
+function ensureOverviewDashboardLoaded(): void {
+    if (
+        currentTab.value === "OVERVIEW" &&
+        !metricsStore.performanceDashboard &&
+        !metricsStore.isDashboardLoading
+    ) {
+        void metricsStore.fetchPerformanceDashboard();
+    }
+}
 
-    await Promise.all([
+onMounted(async () => {
+    syncTabFromHash(false);
+    window.addEventListener("hashchange", onHashChange);
+
+    const initialFetches: Promise<unknown>[] = [
         systemStore.fetchVersions(),
         metricsStore.fetchMetrics(),
         targetsStore.fetchTargets(),
@@ -153,7 +199,12 @@ onMounted(async () => {
         last24hStore.loadClosedSummaries(),
         tradesStore.fetchTrades(1, 20),
         configStore.fetchConfig(),
-    ]);
+    ];
+    if (currentTab.value === "OVERVIEW") {
+        initialFetches.push(metricsStore.fetchPerformanceDashboard());
+    }
+
+    await Promise.all(initialFetches);
 
     wsClient.connect();
 
@@ -165,15 +216,24 @@ onMounted(async () => {
         tradesStore.handleTradeCreated(trade as ExecutedTrade);
         metricsStore.fetchMetrics();
         positionsStore.fetchPositions();
+        if (currentTab.value === "OVERVIEW") {
+            metricsStore.scheduleDashboardRefresh();
+        }
     });
 
     wsClient.on("whale-trade:created", () => {
         metricsStore.fetchMetrics();
+        if (currentTab.value === "OVERVIEW") {
+            metricsStore.scheduleDashboardRefresh();
+        }
     });
 
     wsClient.on("position:updated", (pos) => {
         positionsStore.handlePositionUpdated(pos as OpenPosition);
         metricsStore.fetchMetrics();
+        if (currentTab.value === "OVERVIEW") {
+            metricsStore.scheduleDashboardRefresh();
+        }
     });
 
     wsClient.on("position:closed", (data) => {
@@ -184,6 +244,9 @@ onMounted(async () => {
             targetsStore.fetchTargets();
             last24hStore.loadInitial();
             metricsStore.fetchMetrics();
+            if (currentTab.value === "OVERVIEW") {
+                metricsStore.scheduleDashboardRefresh();
+            }
         }
     });
 
@@ -194,6 +257,9 @@ onMounted(async () => {
     wsClient.on("target:created", () => {
         targetsStore.fetchTargets();
         metricsStore.fetchMetrics();
+        if (currentTab.value === "OVERVIEW") {
+            metricsStore.scheduleDashboardRefresh();
+        }
     });
 
     wsClient.on("target:updated", (target) => {
@@ -203,6 +269,9 @@ onMounted(async () => {
     wsClient.on("target:deleted", () => {
         targetsStore.fetchTargets();
         metricsStore.fetchMetrics();
+        if (currentTab.value === "OVERVIEW") {
+            metricsStore.scheduleDashboardRefresh();
+        }
     });
 
     wsClient.on("config:updated", (config) => {
@@ -212,10 +281,16 @@ onMounted(async () => {
     wsClient.on("positions:cleared", () => {
         positionsStore.fetchPositions();
         metricsStore.fetchMetrics();
+        if (currentTab.value === "OVERVIEW") {
+            metricsStore.scheduleDashboardRefresh();
+        }
     });
 
     wsClient.on("metrics:updated", () => {
         metricsStore.fetchMetrics();
+        if (currentTab.value === "OVERVIEW") {
+            metricsStore.scheduleDashboardRefresh();
+        }
     });
 
     wsClient.on("simulation:reset", () => {
@@ -223,43 +298,54 @@ onMounted(async () => {
         positionsStore.fetchPositions();
         last24hStore.loadClosedSummaries();
         tradesStore.fetchTrades(1, 20);
+        metricsStore.performanceDashboard = null;
+        if (currentTab.value === "OVERVIEW") {
+            metricsStore.scheduleDashboardRefresh(250);
+        }
     });
 
     wsClient.on("connected", () => {
         systemStore.fetchVersions();
         metricsStore.fetchMetrics();
         positionsStore.fetchPositions();
+        if (currentTab.value === "OVERVIEW") {
+            metricsStore.scheduleDashboardRefresh(250);
+        }
     });
 });
 
 onBeforeUnmount(() => {
+    metricsStore.cancelScheduledRefresh();
     if (typeof window !== "undefined") {
-        window.removeEventListener("hashchange", syncTabFromHash);
+        window.removeEventListener("hashchange", onHashChange);
     }
 });
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="space-y-4 sm:space-y-6">
     <!-- Barre d'onglets -->
     <nav
+      ref="navRef"
       aria-label="Navigation principale"
-      class="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-2.5 overflow-x-auto text-xs font-semibold transition-colors"
+      class="flex items-center gap-1 sm:gap-1.5 md:flex-wrap xl:flex-nowrap border-b border-slate-200 dark:border-slate-800 pb-2.5 overflow-x-auto md:overflow-visible snap-x snap-proximity scroll-smooth text-xs font-semibold transition-colors"
     >
       <button
         v-for="tab in tabs"
         :key="tab.id"
+        :data-tab-id="tab.id"
         type="button"
         @click="setTab(tab.id)"
         :class="[
-          'px-3.5 py-2 rounded-xl transition inline-flex items-center gap-2 shrink-0 cursor-pointer whitespace-nowrap',
+          'snap-start px-2.5 sm:px-3 xl:px-3.5 py-1.5 sm:py-2 rounded-xl transition inline-flex items-center gap-1.5 sm:gap-2 shrink-0 cursor-pointer whitespace-nowrap',
           currentTab === tab.id
             ? 'bg-rose-600/10 text-rose-600 dark:text-rose-400 border border-rose-500/30 font-bold'
             : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/40 border border-transparent',
         ]"
       >
         <AppIcon :name="tab.icon" :size="15" />
-        <span>{{ tab.label }}</span>
+        <span class="sm:hidden">{{ tab.shortLabel }}</span>
+        <span class="hidden sm:inline">{{ tab.label }}</span>
         <AppBadge
           v-if="tab.count !== undefined"
           :variant="tab.brandCount ? 'brand' : 'neutral'"
@@ -286,16 +372,16 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Vue Cockpit Stratégique -->
-    <div v-else-if="currentTab === 'OVERVIEW'" class="space-y-6">
+    <div v-else-if="currentTab === 'OVERVIEW'" class="space-y-4 sm:space-y-6">
       <MetricsGrid />
-      <PerformanceChart />
+      <PerformanceCockpit />
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 items-start">
         <!-- Aperçu Positions Actives -->
         <div
-          class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-6 shadow-xs space-y-4 transition-colors"
+          class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xs space-y-4 transition-colors"
         >
-          <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4 gap-3">
+          <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3 sm:pb-4 gap-3">
             <div>
               <div class="flex items-center gap-2">
                 <AppIcon name="layers" :size="16" class="text-rose-500" />
@@ -369,7 +455,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
+          <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span class="text-slate-500 dark:text-slate-400 font-mono">
               Total engagé : {{ formatCurrency(positionsStore.totalInvestedUsdc) }}
             </span>

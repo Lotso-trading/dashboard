@@ -30,6 +30,9 @@
         darkMode: 'class',
         theme: {
           extend: {
+            maxWidth: {
+              '8xl': '90rem',
+            },
             fontFamily: {
               sans: ['Inter', 'sans-serif'],
               mono: ['"JetBrains Mono"', 'monospace'],
@@ -63,6 +66,10 @@
       };
     </script>
     <style>
+      html,
+      body {
+        overflow-x: clip;
+      }
       body {
         font-family: 'Inter', sans-serif;
         transition: background-color 0.2s ease, color 0.2s ease;

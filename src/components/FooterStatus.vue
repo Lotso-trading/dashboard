@@ -5,6 +5,7 @@ import { wsClient } from "../api/websocket-client.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useSystemStore } from "../stores/use-system.store.ts";
 import AppBadge, { type BadgeVariant } from "./ui/AppBadge.vue";
+import AppContainer from "./ui/AppContainer.vue";
 import AppIcon from "./ui/AppIcon.vue";
 
 const configStore = useConfigStore();
@@ -47,9 +48,9 @@ async function toggleBot(): Promise<void> {
 
 <template>
   <footer
-    class="border-t border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-[#070A10]/80 backdrop-blur py-3 px-4 font-mono transition-colors text-xs"
+    class="border-t border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-[#070A10]/80 backdrop-blur py-2.5 sm:py-3 font-mono transition-colors text-xs"
   >
-    <div class="max-w-7xl mx-auto flex flex-col lg:flex-row items-center justify-between gap-3">
+    <AppContainer class="flex flex-col lg:flex-row items-center justify-between gap-2.5 sm:gap-3">
       <!-- Statuts & Versions des services -->
       <div class="flex flex-wrap items-center justify-center lg:justify-start gap-2">
         <!-- API Status + Version -->
@@ -113,6 +114,6 @@ async function toggleBot(): Promise<void> {
         <AppIcon name="cpu" :size="13" class="text-rose-500" />
         <span>Lotso - {{ dashboardVersionLabel }}</span>
       </div>
-    </div>
+    </AppContainer>
   </footer>
 </template>

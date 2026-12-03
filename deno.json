@@ -1,15 +1,15 @@
 {
     "name": "@lotso-trading/dashboard",
     "version": "1.0.0",
-    "build": "3",
+    "build": "9",
     "exports": "./src/main.ts",
     "imports": {
         "@lotso-trading/shared": "../../packages/shared/src/index.ts",
-        "vue": "npm:vue@^3.5.45",
+        "vue": "npm:vue@^3.5.46",
         "pinia": "npm:pinia@^4.1.0",
         "lucide-vue-next": "npm:lucide-vue-next@^1.0.0",
         "@vitejs/plugin-vue": "npm:@vitejs/plugin-vue@^6.0.11",
-        "vite": "npm:vite@^8.3.8",
+        "vite": "npm:vite@^8.4.0",
         "zod": "npm:zod@^4.6.7"
     },
     "compilerOptions": {

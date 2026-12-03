@@ -4,6 +4,8 @@ import type {
     ClosedPositionsTotals,
     ExecutedTrade,
     OpenPosition,
+    PerformanceDashboardQuery,
+    PerformanceDashboardResponse,
     PeriodSummaryQueryParsed,
     PeriodSummaryResponse,
     RejectionCategory,
@@ -263,6 +265,22 @@ class HttpClient {
 
     async getPerformanceHistory(): Promise<PerformancePoint[]> {
         return await this.request<PerformancePoint[]>("/metrics/performance-history");
+    }
+
+    async getPerformanceDashboard(
+        params: Partial<PerformanceDashboardQuery> = {}
+    ): Promise<PerformanceDashboardResponse> {
+        const query = new URLSearchParams();
+        if (params.period) query.set("period", params.period);
+        if (params.targetAddress) query.set("targetAddress", params.targetAddress);
+        if (params.categories !== undefined) query.set("categories", params.categories);
+        if (params.maxPoints !== undefined) query.set("maxPoints", String(params.maxPoints));
+        if (params.maxMarkers !== undefined) query.set("maxMarkers", String(params.maxMarkers));
+
+        const queryString = query.toString() ? `?${query.toString()}` : "";
+        return await this.request<PerformanceDashboardResponse>(
+            `/metrics/performance-dashboard${queryString}`
+        );
     }
 
     async getPeriodSummary(

@@ -3,7 +3,10 @@ import { assertEquals } from "jsr:@std/assert";
 import type { OpenPosition } from "@lotso-trading/shared";
 import {
     calculatePositionsSummary,
+    filterPositionsCurrentDay,
     filterPositionsLast24h,
+    getStartOfCurrentDayMs,
+    getTimeWindowSinceMs,
 } from "../src/utils/positions-summary.ts";
 
 const mockWinPosition1: OpenPosition = {
@@ -222,4 +225,43 @@ Deno.test("calculatePositionsSummary - exclut RESOLVED_CANCELLED du Win Rate tou
     // Win Rate basé sur 1W / (1W + 1L) = 50% (sans compter la position annulée)
     assertEquals(summary.winRate, 50);
     assertEquals(Math.round(summary.netPnl * 100) / 100, 28.3); // 60 - 30 - 1.7
+});
+
+Deno.test("getStartOfCurrentDayMs et filterPositionsCurrentDay - bornent strictement au jour calendaire local", () => {
+    const refTime = new Date(2026, 11, 2, 14, 30, 0, 0).getTime();
+    const expectedMidnight = new Date(2026, 11, 2, 0, 0, 0, 0).getTime();
+
+    assertEquals(getStartOfCurrentDayMs(refTime), expectedMidnight);
+    assertEquals(getTimeWindowSinceMs("TODAY", refTime), expectedMidnight);
+    assertEquals(getTimeWindowSinceMs("24H", refTime), refTime - 24 * 60 * 60 * 1000);
+    assertEquals(getTimeWindowSinceMs("ALL_TIME", refTime), undefined);
+
+    const yesterdayLate: OpenPosition = {
+        ...mockWinPosition1,
+        id: "yesterday-late",
+        closedAt: expectedMidnight - 1, // Hier 23:59:59.999 (dans les 24h mais pas aujourd'hui)
+    };
+    const exactMidnight: OpenPosition = {
+        ...mockWinPosition2,
+        id: "today-midnight",
+        closedAt: expectedMidnight,
+    };
+    const todayAfternoon: OpenPosition = {
+        ...mockLossPosition1,
+        id: "today-afternoon",
+        closedAt: refTime - 60_000,
+    };
+
+    const onlyToday = filterPositionsCurrentDay(
+        [yesterdayLate, exactMidnight, todayAfternoon],
+        refTime
+    );
+    assertEquals(
+        onlyToday.map((p) => p.id),
+        ["today-midnight", "today-afternoon"]
+    );
+
+    // Vérifie la distinction entre 24h glissantes et jour en cours
+    const last24h = filterPositionsLast24h([yesterdayLate, exactMidnight, todayAfternoon], refTime);
+    assertEquals(last24h.length, 3);
 });

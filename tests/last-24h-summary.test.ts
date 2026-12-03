@@ -4,6 +4,7 @@ import type { ClosedPositionsTotals, OpenPosition } from "@lotso-trading/shared"
 import { createPinia, setActivePinia } from "pinia";
 import { api } from "../src/api/http-client.ts";
 import { useLast24hSummaryStore } from "../src/stores/use-last-24h-summary.store.ts";
+import { getStartOfCurrentDayMs } from "../src/utils/positions-summary.ts";
 
 const mockPos1: OpenPosition = {
     id: "pos-1",
@@ -77,6 +78,22 @@ const mockPos3: OpenPosition = {
     closedAt: Date.now() - 86400000 * 2,
 };
 
+const totalsTodayFixture: ClosedPositionsTotals = {
+    count: 1,
+    totalInvested: 50,
+    totalPayout: 100,
+    totalGains: 50,
+    totalLosses: 0,
+    netPnl: 50,
+    totalShares: 100,
+    avgEntryPrice: 0.5,
+    winCount: 1,
+    lossCount: 0,
+    cancelledCount: 0,
+    winRate: 100,
+    roiPercent: 100,
+};
+
 const totals24hFixture: ClosedPositionsTotals = {
     count: 2,
     totalInvested: 90,
@@ -109,7 +126,7 @@ const totalsAllFixture: ClosedPositionsTotals = {
     roiPercent: 15.0,
 };
 
-Deno.test("useLast24hSummaryStore - initialisation paginée (20/page) et bilans 24h vs Tout", async () => {
+Deno.test("useLast24hSummaryStore - initialisation paginée (20/page), défaut TODAY et bilans 24h / Aujourd'hui / Tout", async () => {
     setActivePinia(createPinia());
 
     const origPaginated = api.getClosedPositionsPaginated;
@@ -120,36 +137,45 @@ Deno.test("useLast24hSummaryStore - initialisation paginée (20/page) et bilans 
         api.getClosedPositionsPaginated = async (params) => {
             calledParams = params as Record<string, unknown>;
             return {
-                items: [mockPos1, mockPos2],
-                total: 25,
+                items: [mockPos1],
+                total: 1,
                 page: 1,
                 limit: 20,
-                totalPages: 2,
-                totals: totals24hFixture,
+                totalPages: 1,
+                totals: totalsTodayFixture,
             };
         };
-        api.getClosedSummary = async (since) =>
-            since !== undefined ? totals24hFixture : totalsAllFixture;
+        const midnightMs = getStartOfCurrentDayMs();
+        api.getClosedSummary = async (since) => {
+            if (since === undefined) return totalsAllFixture;
+            return since >= midnightMs ? totalsTodayFixture : totals24hFixture;
+        };
 
         const store = useLast24hSummaryStore();
-        assertEquals(store.timeWindow, "24H");
+        assertEquals(store.timeWindow, "TODAY");
+        assertEquals(store.summaryWindow, "TODAY");
+        assertEquals(store.ledgerWindow, "TODAY");
         assertEquals(store.filterStatus, "ALL");
         assertEquals(store.pageSize, 20);
 
-        await store.loadInitial("24H", "ALL");
+        await store.loadInitial(undefined, "ALL");
 
         assertEquals(calledParams !== null, true);
         const p = calledParams as unknown as Record<string, unknown>;
         assertEquals(p.page, 1);
         assertEquals(p.limit, 20);
-        assertEquals(typeof p.since, "number");
+        assertEquals(p.since, midnightMs);
 
-        assertEquals(store.items.length, 2);
-        assertEquals(store.total, 25);
-        assertEquals(store.totalPages, 2);
+        assertEquals(store.items.length, 1);
+        assertEquals(store.total, 1);
+        assertEquals(store.totalPages, 1);
+        assertEquals(store.totalsToday.count, 1);
         assertEquals(store.totals24h.count, 2);
         assertEquals(store.totalsAll.count, 145);
         assertEquals(store.totalsAll.netPnl, 750);
+        assertEquals(store.getTotalsForWindow("TODAY").netPnl, 50);
+        assertEquals(store.getTotalsForWindow("24H").netPnl, 10);
+        assertEquals(store.getTotalsForWindow("ALL_TIME").netPnl, 750);
     } finally {
         api.getClosedPositionsPaginated = origPaginated;
         api.getClosedSummary = origSummary;
@@ -286,4 +312,113 @@ Deno.test("useLast24hSummaryStore - handlePositionClosed respecte page 1, pageSi
     store.handlePositionClosed(ancientPos);
     assertEquals(store.items.length, 2);
     assertEquals(store.total, 3);
+});
+
+Deno.test("useLast24hSummaryStore - handlePositionClosed en mode TODAY exclut la veille et conserve totalsAll intact", async () => {
+    setActivePinia(createPinia());
+
+    const origPaginated = api.getClosedPositionsPaginated;
+    try {
+        api.getClosedPositionsPaginated = async () => ({
+            items: [mockPos1],
+            total: 1,
+            page: 1,
+            limit: 20,
+            totalPages: 1,
+            totals: totalsTodayFixture,
+        });
+
+        const store = useLast24hSummaryStore();
+        store.totalsAll = totalsAllFixture;
+        await store.loadPage(1, "TODAY", "ALL");
+
+        assertEquals(store.totalsToday.count, 1);
+        assertEquals(store.totalsAll.count, 145);
+
+        const midnightMs = getStartOfCurrentDayMs();
+        const yesterdayPos: OpenPosition = {
+            ...mockPos2,
+            id: "yesterday-pos",
+            closedAt: midnightMs - 1000,
+        };
+        store.handlePositionClosed(yesterdayPos);
+        assertEquals(store.items.length, 1);
+
+        const todayPos: OpenPosition = {
+            ...mockPos2,
+            id: "today-pos",
+            closedAt: midnightMs + 5000,
+        };
+        store.handlePositionClosed(todayPos);
+        assertEquals(store.items.length, 2);
+        assertEquals(store.items[0]?.id, "today-pos");
+    } finally {
+        api.getClosedPositionsPaginated = origPaginated;
+    }
+});
+
+Deno.test("useLast24hSummaryStore - persiste et restaure les 3 filtres via localStorage", async () => {
+    const storageMap = new Map<string, string>();
+    const mockStorage = {
+        get length() {
+            return storageMap.size;
+        },
+        clear: () => storageMap.clear(),
+        getItem: (key: string) => storageMap.get(key) ?? null,
+        key: (index: number) => Array.from(storageMap.keys())[index] ?? null,
+        removeItem: (key: string) => {
+            storageMap.delete(key);
+        },
+        setItem: (key: string, value: string) => {
+            storageMap.set(key, value);
+        },
+    };
+
+    const origDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const origPaginated = api.getClosedPositionsPaginated;
+
+    Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: mockStorage,
+    });
+    api.getClosedPositionsPaginated = async () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        limit: 20,
+        totalPages: 1,
+        totals: totals24hFixture,
+    });
+
+    try {
+        storageMap.set("pm_synthesis_table_window", "INVALID_VALUE");
+        setActivePinia(createPinia());
+        const store1 = useLast24hSummaryStore();
+
+        assertEquals(store1.timeWindow, "TODAY");
+        assertEquals(store1.summaryWindow, "TODAY");
+        assertEquals(store1.ledgerWindow, "TODAY");
+
+        await store1.setTimeWindow("24H");
+        store1.setSummaryWindow("ALL_TIME");
+        store1.setLedgerWindow("24H");
+
+        assertEquals(storageMap.get("pm_synthesis_table_window"), "24H");
+        assertEquals(storageMap.get("pm_synthesis_summary_window"), "ALL_TIME");
+        assertEquals(storageMap.get("pm_synthesis_ledger_window"), "24H");
+
+        // Nouvelle instance de Pinia restaure les préférences sauvegardées
+        setActivePinia(createPinia());
+        const store2 = useLast24hSummaryStore();
+        assertEquals(store2.timeWindow, "24H");
+        assertEquals(store2.summaryWindow, "ALL_TIME");
+        assertEquals(store2.ledgerWindow, "24H");
+    } finally {
+        api.getClosedPositionsPaginated = origPaginated;
+        if (origDescriptor) {
+            Object.defineProperty(globalThis, "localStorage", origDescriptor);
+        } else {
+            delete (globalThis as { localStorage?: unknown }).localStorage;
+        }
+    }
 });

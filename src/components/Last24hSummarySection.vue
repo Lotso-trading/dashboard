@@ -2,7 +2,6 @@
 import { computed, onMounted } from "vue";
 import {
     type PositionFilterStatus,
-    type TimeWindowScope,
     useLast24hSummaryStore,
 } from "../stores/use-last-24h-summary.store.ts";
 import { getClosedPositionOutcome } from "../utils/closed-outcome.ts";
@@ -12,6 +11,7 @@ import {
     formatTimestampDateTime,
 } from "../utils/formatters.ts";
 import { getPolymarketUrl } from "../utils/polymarket-url.ts";
+import { buildTimeWindowOptions, TIME_WINDOW_META } from "../utils/time-window-ui.ts";
 import AppBadge from "./ui/AppBadge.vue";
 import AppEmptyState from "./ui/AppEmptyState.vue";
 import AppIcon from "./ui/AppIcon.vue";
@@ -31,14 +31,9 @@ const emit = defineEmits<(e: "navigate", tab: "CLOSED_JOURNAL") => void>();
 
 const store = useLast24hSummaryStore();
 
-const windowOptions = computed(() => [
-    { value: "24H" as TimeWindowScope, label: "24h", icon: "zap" as const },
-    { value: "ALL_TIME" as TimeWindowScope, label: "Tout", icon: "globe" as const },
-]);
-
-const activeWindowTotals = computed(() =>
-    store.timeWindow === "24H" ? store.totals24h : store.totalsAll
-);
+const windowMeta = computed(() => TIME_WINDOW_META[store.timeWindow]);
+const windowOptions = computed(() => buildTimeWindowOptions({ allTimeIcon: "globe" }));
+const activeWindowTotals = computed(() => store.getTotalsForWindow(store.timeWindow));
 
 const statusOptions = computed(() => [
     {
@@ -70,7 +65,7 @@ const statusOptions = computed(() => [
 ]);
 
 onMounted(async () => {
-    await store.loadPage(1, "24H", "ALL");
+    await store.loadPage(1);
 });
 </script>
 
@@ -80,28 +75,24 @@ onMounted(async () => {
   >
     <!-- En-tête -->
     <div
-      class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4"
+      class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 sm:gap-4"
     >
       <div>
         <div class="flex items-center flex-wrap gap-2">
-          <AppIcon name="zap" :size="16" class="text-rose-500" />
+          <AppIcon :name="windowMeta.tableIcon" :size="16" class="text-rose-500" />
           <h4 class="text-sm font-bold text-slate-900 dark:text-white">
-            {{ store.timeWindow === "24H" ? "Résolutions des 24 Dernières Heures" : "Historique des Résolutions" }}
+            {{ windowMeta.tableTitle }}
           </h4>
           <AppBadge variant="success" size="xs">
             {{ store.total }} {{ store.total > 1 ? "marchés" : "marché" }}
           </AppBadge>
         </div>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-          {{
-            store.timeWindow === "24H"
-              ? "Marchés résolus par l'oracle Polymarket sur les dernières 24 heures"
-              : "Historique complet des résolutions paginé"
-          }}
+          {{ windowMeta.tableSubtitle }}
         </p>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2.5">
+      <div class="flex flex-wrap items-center gap-2.5 max-w-full">
         <AppSegmentedFilter
           :model-value="store.timeWindow"
           :options="windowOptions"
@@ -109,12 +100,14 @@ onMounted(async () => {
           @update:model-value="(val) => store.setTimeWindow(val)"
         />
 
-        <AppSegmentedFilter
-          :model-value="store.filterStatus"
-          :options="statusOptions"
-          size="xs"
-          @update:model-value="(val) => store.setFilterStatus(val)"
-        />
+        <div class="max-w-full overflow-x-auto">
+          <AppSegmentedFilter
+            :model-value="store.filterStatus"
+            :options="statusOptions"
+            size="xs"
+            @update:model-value="(val) => store.setFilterStatus(val)"
+          />
+        </div>
 
         <button
           type="button"
@@ -135,13 +128,13 @@ onMounted(async () => {
           <tr
             class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider text-[11px]"
           >
-            <th class="py-3 px-6">Marché Résolu</th>
+            <th class="py-3 px-4 sm:px-6">Marché Résolu</th>
             <th class="py-3 px-4 whitespace-nowrap">Issue</th>
             <th class="py-3 px-4 whitespace-nowrap">Parts</th>
             <th class="py-3 px-4 whitespace-nowrap">Mise</th>
             <th class="py-3 px-4 whitespace-nowrap">Payout</th>
             <th class="py-3 px-4 whitespace-nowrap">Gain Net</th>
-            <th class="py-3 px-6 text-right whitespace-nowrap">Résultat</th>
+            <th class="py-3 px-4 sm:px-6 text-right whitespace-nowrap">Résultat</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-slate-800/40 text-slate-700 dark:text-slate-300 font-mono">
@@ -150,7 +143,7 @@ onMounted(async () => {
             :key="pos.id"
             class="hover:bg-slate-50/80 dark:hover:bg-slate-800/20 transition"
           >
-            <td class="py-3 px-6 font-sans max-w-[300px]">
+            <td class="py-3 px-4 sm:px-6 font-sans max-w-[300px]">
               <a
                 :href="getPolymarketUrl(pos)"
                 target="_blank"
@@ -195,7 +188,7 @@ onMounted(async () => {
               {{ formatSignedCurrency(pos.realizedPnlUsdc) }}
             </td>
 
-            <td class="py-3 px-6 text-right font-sans whitespace-nowrap">
+            <td class="py-3 px-4 sm:px-6 text-right font-sans whitespace-nowrap">
               <AppBadge
                 :variant="getClosedPositionOutcome(pos).variant"
                 :icon="getClosedPositionOutcome(pos).icon"
@@ -221,21 +214,13 @@ onMounted(async () => {
     <!-- État vide -->
     <AppEmptyState
       v-else
-      icon="zap"
-      :title="
-        store.timeWindow === '24H'
-          ? 'Aucune position clôturée sur les 24 dernières heures'
-          : 'Aucune position trouvée pour ce filtre'
-      "
-      :description="
-        store.timeWindow === '24H'
-          ? 'Les marchés résolus par Polymarket apparaîtront automatiquement ici.'
-          : 'Modifiez les filtres pour afficher d\'autres positions.'
-      "
+      :icon="windowMeta.tableIcon"
+      :title="windowMeta.emptyTitle"
+      :description="windowMeta.emptyDescription"
     >
       <template #actions>
         <button
-          v-if="store.timeWindow === '24H'"
+          v-if="store.timeWindow !== 'ALL_TIME'"
           type="button"
           @click="store.setTimeWindow('ALL_TIME')"
           class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition cursor-pointer"

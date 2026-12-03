@@ -60,7 +60,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="space-y-4 sm:space-y-6">
     <!-- En-tête -->
     <AppPageHeader
       title="Journal des Positions Clôturées"
@@ -85,17 +85,19 @@ onMounted(async () => {
       </template>
 
       <template #actions>
-        <AppSegmentedFilter
-          :model-value="journalStore.filterStatus"
-          :options="filterOptions"
-          size="sm"
-          @update:model-value="(val) => journalStore.setFilterStatus(val)"
-        />
+        <div class="max-w-full overflow-x-auto">
+          <AppSegmentedFilter
+            :model-value="journalStore.filterStatus"
+            :options="filterOptions"
+            size="sm"
+            @update:model-value="(val) => journalStore.setFilterStatus(val)"
+          />
+        </div>
       </template>
     </AppPageHeader>
 
     <!-- 4 KPIs synthétiques -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
       <StatKpiCard
         label="Payout Reçu"
         icon="coins"
@@ -148,7 +150,7 @@ onMounted(async () => {
       class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl overflow-hidden shadow-xs transition-colors"
     >
       <div
-        class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4"
+        class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 sm:gap-4"
       >
         <h4 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
           <AppIcon name="layers" :size="15" class="text-rose-500" />
@@ -165,14 +167,14 @@ onMounted(async () => {
             <tr
               class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider text-[11px]"
             >
-              <th class="py-3 px-6">Marché / Événement</th>
+              <th class="py-3 px-4 sm:px-6">Marché / Événement</th>
               <th class="py-3 px-4 whitespace-nowrap">Issue</th>
               <th class="py-3 px-4 whitespace-nowrap">Parts</th>
               <th class="py-3 px-4 whitespace-nowrap">Mise</th>
               <th class="py-3 px-4 whitespace-nowrap">Prix Moy.</th>
               <th class="py-3 px-4 whitespace-nowrap">Payout</th>
               <th class="py-3 px-4 whitespace-nowrap">Gain Net</th>
-              <th class="py-3 px-6 text-right whitespace-nowrap">Résultat</th>
+              <th class="py-3 px-4 sm:px-6 text-right whitespace-nowrap">Résultat</th>
             </tr>
           </thead>
 
@@ -182,7 +184,7 @@ onMounted(async () => {
               :key="pos.id"
               class="hover:bg-slate-50/80 dark:hover:bg-slate-800/20 transition"
             >
-              <td class="py-3.5 px-6 font-sans max-w-[300px]">
+              <td class="py-3.5 px-4 sm:px-6 font-sans max-w-[300px]">
                 <a
                   :href="getPolymarketUrl(pos)"
                   target="_blank"
@@ -231,7 +233,7 @@ onMounted(async () => {
                 {{ formatSignedCurrency(pos.realizedPnlUsdc) }}
               </td>
 
-              <td class="py-3.5 px-6 text-right font-sans whitespace-nowrap">
+              <td class="py-3.5 px-4 sm:px-6 text-right font-sans whitespace-nowrap">
                 <div class="inline-flex items-center justify-end gap-1.5">
                   <AppBadge
                     :variant="getClosedPositionOutcome(pos).variant"
@@ -309,7 +311,7 @@ onMounted(async () => {
             class="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-950/80 font-mono text-xs font-bold text-slate-900 dark:text-white"
           >
             <tr>
-              <td class="py-3.5 px-6 font-sans whitespace-nowrap">
+              <td class="py-3.5 px-4 sm:px-6 font-sans whitespace-nowrap">
                 <div class="inline-flex items-center gap-2">
                   <AppIcon name="bar-chart" :size="14" class="text-rose-500" />
                   <span>TOTAL CUMULÉ ({{ journalStore.totals.count }})</span>
@@ -332,7 +334,7 @@ onMounted(async () => {
               >
                 {{ formatSignedCurrency(journalStore.totals.netPnl) }}
               </td>
-              <td class="py-3.5 px-6 text-right font-sans whitespace-nowrap">
+              <td class="py-3.5 px-4 sm:px-6 text-right font-sans whitespace-nowrap">
                 <AppBadge
                   :variant="journalStore.totals.winRate >= 50 ? 'success' : 'danger'"
                   size="xs"
