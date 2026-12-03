@@ -1,7 +1,7 @@
 {
     "name": "@lotso-trading/dashboard",
     "version": "1.0.0",
-    "build": "9",
+    "build": "11",
     "exports": "./src/main.ts",
     "imports": {
         "@lotso-trading/shared": "../../packages/shared/src/index.ts",

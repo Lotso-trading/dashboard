@@ -23,6 +23,15 @@ export function usePortfolioMetrics() {
     const last24hStore = useLast24hSummaryStore();
 
     const initialCapitalUsdc = computed<number>(() => {
+        if (configStore.config?.dryRun === false) {
+            if (
+                typeof metricsStore.metrics.initialCapitalUsdc === "number" &&
+                metricsStore.metrics.initialCapitalUsdc >= 0
+            ) {
+                return metricsStore.metrics.initialCapitalUsdc;
+            }
+            return 0;
+        }
         if (
             typeof configStore.config?.simulatedBalanceUsdc === "number" &&
             configStore.config.simulatedBalanceUsdc > 0
