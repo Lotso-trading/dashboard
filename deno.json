@@ -4,20 +4,16 @@
     "build": "11",
     "exports": "./src/main.ts",
     "imports": {
-        "@lotso-trading/shared": "npm:@lotso-trading/shared@1.0.0-develop.16",
-        "vue": "npm:vue@^3.5.46",
+        "@lotso-trading/shared": "npm:@lotso-trading/shared@1.0.0-develop.17",
+        "vue": "npm:vue@^3.5.47",
         "pinia": "npm:pinia@^4.1.0",
         "lucide-vue-next": "npm:lucide-vue-next@^1.0.0",
-        "@vitejs/plugin-vue": "npm:@vitejs/plugin-vue@^6.0.11",
-        "vite": "npm:vite@^8.4.0",
+        "@vitejs/plugin-vue": "npm:@vitejs/plugin-vue@^6.1.1",
+        "vite": "npm:vite@^8.4.1",
         "zod": "npm:zod@^4.6.7"
     },
     "compilerOptions": {
-        "lib": [
-            "dom",
-            "dom.iterable",
-            "esnext"
-        ],
+        "lib": ["dom", "dom.iterable", "esnext"],
         "strict": true,
         "noImplicitAny": true,
         "strictNullChecks": true,
