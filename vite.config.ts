@@ -1,8 +1,7 @@
 import fs from "node:fs";
-import { fileURLToPath } from "node:url";
+import { parseDenoJsonVersion } from "@lotso-trading/shared";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
-import { parseDenoJsonVersion } from "../../packages/shared/src/utils/version.ts";
 
 function readDashboardVersion(): string {
     try {
@@ -15,13 +14,6 @@ function readDashboardVersion(): string {
 
 export default defineConfig({
     plugins: [vue()],
-    resolve: {
-        alias: {
-            "@lotso-trading/shared": fileURLToPath(
-                new URL("../../packages/shared/src/index.ts", import.meta.url)
-            ),
-        },
-    },
     define: {
         __DASHBOARD_VERSION__: JSON.stringify(readDashboardVersion()),
     },
