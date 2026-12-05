@@ -6,6 +6,14 @@ import { api } from "../src/api/http-client.ts";
 import { useLast24hSummaryStore } from "../src/stores/use-last-24h-summary.store.ts";
 import { getStartOfCurrentDayMs } from "../src/utils/positions-summary.ts";
 
+function resetTestStorage(): void {
+    try {
+        globalThis.localStorage?.clear();
+    } catch {
+        // Ignore si localStorage indisponible
+    }
+}
+
 const mockPos1: OpenPosition = {
     id: "pos-1",
     conditionId: "0x111",
@@ -127,6 +135,7 @@ const totalsAllFixture: ClosedPositionsTotals = {
 };
 
 Deno.test("useLast24hSummaryStore - initialisation paginée (20/page), défaut TODAY et bilans 24h / Aujourd'hui / Tout", async () => {
+    resetTestStorage();
     setActivePinia(createPinia());
 
     const origPaginated = api.getClosedPositionsPaginated;
@@ -183,6 +192,7 @@ Deno.test("useLast24hSummaryStore - initialisation paginée (20/page), défaut T
 });
 
 Deno.test("useLast24hSummaryStore - setPage et setPageSize chargent la page demandée", async () => {
+    resetTestStorage();
     setActivePinia(createPinia());
 
     const origPaginated = api.getClosedPositionsPaginated;
@@ -234,6 +244,7 @@ Deno.test("useLast24hSummaryStore - setPage et setPageSize chargent la page dema
 });
 
 Deno.test("useLast24hSummaryStore - setTimeWindow bascule vers ALL_TIME sans since", async () => {
+    resetTestStorage();
     setActivePinia(createPinia());
 
     const origPaginated = api.getClosedPositionsPaginated;
@@ -269,6 +280,7 @@ Deno.test("useLast24hSummaryStore - setTimeWindow bascule vers ALL_TIME sans sin
 });
 
 Deno.test("useLast24hSummaryStore - handlePositionClosed respecte page 1, pageSize et filtres", () => {
+    resetTestStorage();
     setActivePinia(createPinia());
 
     const store = useLast24hSummaryStore();
@@ -315,6 +327,7 @@ Deno.test("useLast24hSummaryStore - handlePositionClosed respecte page 1, pageSi
 });
 
 Deno.test("useLast24hSummaryStore - handlePositionClosed en mode TODAY exclut la veille et conserve totalsAll intact", async () => {
+    resetTestStorage();
     setActivePinia(createPinia());
 
     const origPaginated = api.getClosedPositionsPaginated;
@@ -354,6 +367,7 @@ Deno.test("useLast24hSummaryStore - handlePositionClosed en mode TODAY exclut la
         assertEquals(store.items[0]?.id, "today-pos");
     } finally {
         api.getClosedPositionsPaginated = origPaginated;
+        resetTestStorage();
     }
 });
 

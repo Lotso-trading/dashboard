@@ -197,7 +197,7 @@ onMounted(async () => {
         positionsStore.fetchPositions(),
         positionsStore.fetchClosedPositions(),
         last24hStore.loadClosedSummaries(),
-        tradesStore.fetchTrades(1, 20),
+        tradesStore.loadPage(1),
         configStore.fetchConfig(),
     ];
     if (currentTab.value === "OVERVIEW") {
@@ -297,7 +297,7 @@ onMounted(async () => {
         metricsStore.fetchMetrics();
         positionsStore.fetchPositions();
         last24hStore.loadClosedSummaries();
-        tradesStore.fetchTrades(1, 20);
+        tradesStore.loadPage(1);
         metricsStore.performanceDashboard = null;
         if (currentTab.value === "OVERVIEW") {
             metricsStore.scheduleDashboardRefresh(250);

@@ -10,26 +10,85 @@ import { defineStore } from "pinia";
 import { ref } from "vue";
 import { api } from "../api/http-client.ts";
 import { DEFAULT_PAGE_SIZE } from "../composables/use-pagination.ts";
+import {
+    readStoredEnum,
+    readStoredPageSize,
+    readStoredString,
+    usePersistedRef,
+} from "../utils/filter-storage.ts";
 
 export type TradeStatusFilter = "ALL" | TradeStatus;
 export type TradeSideFilter = "ALL" | TradeSide;
+
+const TRADE_STATUS_FILTERS: readonly TradeStatusFilter[] = ["ALL", "FILLED", "REJECTED", "FAILED"];
+const TRADE_SIDE_FILTERS: readonly TradeSideFilter[] = ["ALL", "BUY", "SELL"];
+const TRADE_MODE_FILTERS: readonly TradeModeFilter[] = ["ALL", "DRY_RUN", "LIVE"];
+const TRADE_SORT_FIELDS: readonly TradeSortField[] = [
+    "executedAt",
+    "costUsdc",
+    "shares",
+    "executedPrice",
+    "slippagePercent",
+];
+const SORT_ORDERS: readonly SortOrder[] = ["asc", "desc"];
+
+const STORAGE_KEY_STATUS = "pm_trades_filter_status";
+const STORAGE_KEY_SIDE = "pm_trades_filter_side";
+const STORAGE_KEY_TARGET = "pm_trades_filter_target";
+const STORAGE_KEY_MODE = "pm_trades_filter_mode";
+const STORAGE_KEY_SEARCH = "pm_trades_search_query";
+const STORAGE_KEY_SORT_BY = "pm_trades_sort_by";
+const STORAGE_KEY_SORT_ORDER = "pm_trades_sort_order";
+const STORAGE_KEY_PAGE_SIZE = "pm_trades_page_size";
+
+function readStoredTargetAddress(): string {
+    const raw = readStoredString(STORAGE_KEY_TARGET);
+    if (raw === null) return "ALL";
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : "ALL";
+}
 
 export const useTradesStore = defineStore("trades", () => {
     const trades = ref<ExecutedTrade[]>([]);
     const total = ref(0);
     const page = ref(1);
-    const pageSize = ref(DEFAULT_PAGE_SIZE);
+    const pageSize = usePersistedRef<number>(
+        STORAGE_KEY_PAGE_SIZE,
+        readStoredPageSize(STORAGE_KEY_PAGE_SIZE, DEFAULT_PAGE_SIZE)
+    );
     const totalPages = ref(1);
     const isLoading = ref(false);
+    const hasLoaded = ref(false);
 
     // Filtres & Tri
-    const filterStatus = ref<TradeStatusFilter>("ALL");
-    const filterSide = ref<TradeSideFilter>("ALL");
-    const filterTargetAddress = ref<string>("ALL");
-    const filterMode = ref<TradeModeFilter>("ALL");
-    const searchQuery = ref<string>("");
-    const sortBy = ref<TradeSortField>("executedAt");
-    const sortOrder = ref<SortOrder>("desc");
+    const filterStatus = usePersistedRef<TradeStatusFilter>(
+        STORAGE_KEY_STATUS,
+        readStoredEnum(STORAGE_KEY_STATUS, TRADE_STATUS_FILTERS, "ALL")
+    );
+    const filterSide = usePersistedRef<TradeSideFilter>(
+        STORAGE_KEY_SIDE,
+        readStoredEnum(STORAGE_KEY_SIDE, TRADE_SIDE_FILTERS, "ALL")
+    );
+    const filterTargetAddress = usePersistedRef<string>(
+        STORAGE_KEY_TARGET,
+        readStoredTargetAddress()
+    );
+    const filterMode = usePersistedRef<TradeModeFilter>(
+        STORAGE_KEY_MODE,
+        readStoredEnum(STORAGE_KEY_MODE, TRADE_MODE_FILTERS, "ALL")
+    );
+    const searchQuery = usePersistedRef<string>(
+        STORAGE_KEY_SEARCH,
+        readStoredString(STORAGE_KEY_SEARCH) ?? ""
+    );
+    const sortBy = usePersistedRef<TradeSortField>(
+        STORAGE_KEY_SORT_BY,
+        readStoredEnum(STORAGE_KEY_SORT_BY, TRADE_SORT_FIELDS, "executedAt")
+    );
+    const sortOrder = usePersistedRef<SortOrder>(
+        STORAGE_KEY_SORT_ORDER,
+        readStoredEnum(STORAGE_KEY_SORT_ORDER, SORT_ORDERS, "desc")
+    );
 
     async function loadPage(targetPage = page.value): Promise<void> {
         isLoading.value = true;
@@ -52,6 +111,7 @@ export const useTradesStore = defineStore("trades", () => {
             total.value = res.total;
             page.value = res.page;
             totalPages.value = Math.max(1, res.totalPages || Math.ceil(res.total / pageSize.value));
+            hasLoaded.value = true;
         } catch (err: unknown) {
             console.warn("[TradesStore] Erreur chargement trades:", err);
         } finally {
@@ -161,6 +221,7 @@ export const useTradesStore = defineStore("trades", () => {
         pageSize,
         totalPages,
         isLoading,
+        hasLoaded,
         filterStatus,
         filterSide,
         filterTargetAddress,

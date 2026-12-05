@@ -65,7 +65,7 @@ async function handleResetSimulation(): Promise<void> {
     try {
         await metricsStore.resetSimulation();
         await positionsStore.fetchPositions();
-        await tradesStore.fetchTrades(1, 20);
+        await tradesStore.loadPage(1);
     } finally {
         isResetting.value = false;
     }

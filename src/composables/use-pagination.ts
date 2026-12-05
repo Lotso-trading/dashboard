@@ -3,9 +3,22 @@ import { computed, type Ref, ref, watch } from "vue";
 export const DEFAULT_PAGE_SIZE = 20;
 export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
 
-export function usePagination<T>(items: Ref<readonly T[]>, initialPageSize = DEFAULT_PAGE_SIZE) {
-    const page = ref(1);
-    const pageSize = ref(initialPageSize);
+export interface UsePaginationOptions {
+    initialPageSize?: number;
+    page?: Ref<number>;
+    pageSize?: Ref<number>;
+}
+
+export function usePagination<T>(
+    items: Ref<readonly T[]>,
+    initialPageSizeOrOptions: number | UsePaginationOptions = DEFAULT_PAGE_SIZE
+) {
+    const options: UsePaginationOptions =
+        typeof initialPageSizeOrOptions === "number"
+            ? { initialPageSize: initialPageSizeOrOptions }
+            : initialPageSizeOrOptions;
+    const page = options.page ?? ref(1);
+    const pageSize = options.pageSize ?? ref(options.initialPageSize ?? DEFAULT_PAGE_SIZE);
 
     const totalItems = computed(() => items.value.length);
     const totalPages = computed(() => Math.max(1, Math.ceil(totalItems.value / pageSize.value)));

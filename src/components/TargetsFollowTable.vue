@@ -1,16 +1,9 @@
 <script setup lang="ts">
-import type { SortOrder, TargetTrader } from "@lotso-trading/shared";
-import { computed, ref } from "vue";
-import { usePagination } from "../composables/use-pagination.ts";
-import { usePositionsStore } from "../stores/use-positions.store.ts";
+import type { TargetTrader } from "@lotso-trading/shared";
+import { ref } from "vue";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
 import { formatCurrency, formatSignedCurrency, truncateAddress } from "../utils/formatters.ts";
-import {
-    computeTargetPerformance,
-    sortTargets,
-    type TargetPerformanceStats,
-    type TargetSortField,
-} from "../utils/targets-sort.ts";
+import type { TargetSortField } from "../utils/targets-sort.ts";
 import TargetFormModal from "./TargetFormModal.vue";
 import AppBadge from "./ui/AppBadge.vue";
 import AppEmptyState from "./ui/AppEmptyState.vue";
@@ -21,13 +14,9 @@ import AppToggle from "./ui/AppToggle.vue";
 import SortableTh from "./ui/SortableTh.vue";
 
 const targetsStore = useTargetsStore();
-const positionsStore = usePositionsStore();
 
 const isModalOpen = ref(false);
 const editingTarget = ref<TargetTrader | null>(null);
-const viewMode = ref<"CARDS" | "TABLE">("CARDS");
-const sortBy = ref<TargetSortField>("realizedPnl");
-const sortOrder = ref<SortOrder>("desc");
 
 const viewOptions = [
     { value: "CARDS" as const, label: "Cartes", icon: "layout-grid" as const },
@@ -41,40 +30,14 @@ const sortOptions: { value: TargetSortField; label: string }[] = [
     { value: "trades", label: "Trades" },
 ];
 
-const targetsPerformance = computed(() => {
-    const map = new Map<string, TargetPerformanceStats>();
-    for (const t of targetsStore.targets) {
-        map.set(t.id, computeTargetPerformance(t, positionsStore.closedPositions));
-    }
-    return map;
-});
-
-const sortedTargets = computed(() => {
-    return sortTargets(
-        targetsStore.targets,
-        targetsPerformance.value,
-        sortBy.value,
-        sortOrder.value
-    );
-});
-
-const { page, pageSize, totalItems, totalPages, paginatedItems, setPage, setPageSize } =
-    usePagination(sortedTargets);
-
 function toggleSort(field: string): void {
-    const typedField = field as TargetSortField;
-    if (sortBy.value === typedField) {
-        sortOrder.value = sortOrder.value === "desc" ? "asc" : "desc";
-    } else {
-        sortBy.value = typedField;
-        sortOrder.value = "desc";
-    }
-    setPage(1);
+    targetsStore.toggleSort(field as TargetSortField);
 }
 
-function toggleSortDirection(): void {
-    sortOrder.value = sortOrder.value === "desc" ? "asc" : "desc";
-    setPage(1);
+function handleSortSelectChange(event: Event): void {
+    const select = event.target as HTMLSelectElement | null;
+    if (!select) return;
+    targetsStore.setSortBy(select.value as TargetSortField);
 }
 
 function openCreateModal(): void {
@@ -130,8 +93,8 @@ async function handleDelete(id: string, alias: string): Promise<void> {
         <!-- Contrôle de tri (commun aux vues Cartes & Tableau) -->
         <div class="flex items-center gap-1.5 text-xs">
           <select
-            v-model="sortBy"
-            @change="setPage(1)"
+            :value="targetsStore.sortBy"
+            @change="handleSortSelectChange"
             aria-label="Critère de tri des baleines"
             class="bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-rose-500 cursor-pointer"
           >
@@ -142,16 +105,21 @@ async function handleDelete(id: string, alias: string): Promise<void> {
 
           <button
             type="button"
-            @click="toggleSortDirection"
-            :title="sortOrder === 'desc' ? 'Ordre décroissant (cliquer pour inverser)' : 'Ordre croissant (cliquer pour inverser)'"
+            @click="targetsStore.toggleSortDirection()"
+            :title="targetsStore.sortOrder === 'desc' ? 'Ordre décroissant (cliquer pour inverser)' : 'Ordre croissant (cliquer pour inverser)'"
             class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 font-mono text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition"
           >
-            <AppIcon :name="sortOrder === 'asc' ? 'arrow-up' : 'arrow-down'" :size="13" />
-            <span>{{ sortOrder === "asc" ? "ASC" : "DESC" }}</span>
+            <AppIcon :name="targetsStore.sortOrder === 'asc' ? 'arrow-up' : 'arrow-down'" :size="13" />
+            <span>{{ targetsStore.sortOrder === "asc" ? "ASC" : "DESC" }}</span>
           </button>
         </div>
 
-        <AppSegmentedFilter v-model="viewMode" :options="viewOptions" size="xs" />
+        <AppSegmentedFilter
+          :model-value="targetsStore.viewMode"
+          :options="viewOptions"
+          size="xs"
+          @update:model-value="(val) => targetsStore.setViewMode(val)"
+        />
 
         <button
           type="button"
@@ -165,13 +133,13 @@ async function handleDelete(id: string, alias: string): Promise<void> {
     </div>
 
     <!-- VUE CARTES -->
-    <div v-if="viewMode === 'CARDS'" class="p-4 sm:p-6">
+    <div v-if="targetsStore.viewMode === 'CARDS'" class="p-4 sm:p-6">
       <div
-        v-if="paginatedItems.length > 0"
+        v-if="targetsStore.paginatedTargets.length > 0"
         class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3.5 sm:gap-4"
       >
         <div
-          v-for="target in paginatedItems"
+          v-for="target in targetsStore.paginatedTargets"
           :key="target.id"
           class="bg-slate-50/70 dark:bg-white/[0.02] border border-slate-200/90 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/[0.12] rounded-2xl p-4 sm:p-5 space-y-3.5 sm:space-y-4 transition-all flex flex-col justify-between group shadow-xs hover:shadow-md"
         >
@@ -258,11 +226,11 @@ async function handleDelete(id: string, alias: string): Promise<void> {
               {{ target.enabled ? "Actif" : "Pause" }}
             </AppBadge>
             <AppBadge
-              v-if="(targetsPerformance.get(target.id)?.totalClosed ?? 0) > 0"
+              v-if="(targetsStore.targetsPerformance.get(target.id)?.totalClosed ?? 0) > 0"
               variant="indigo"
               size="xs"
             >
-              {{ (targetsPerformance.get(target.id)?.winRate ?? 0).toFixed(0) }}% W
+              {{ (targetsStore.targetsPerformance.get(target.id)?.winRate ?? 0).toFixed(0) }}% W
             </AppBadge>
           </div>
 
@@ -273,21 +241,21 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             <div>
               <div class="text-[10px] text-slate-400 font-sans">Trades</div>
               <div class="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
-                {{ targetsPerformance.get(target.id)?.trades ?? 0 }}
+                {{ targetsStore.targetsPerformance.get(target.id)?.trades ?? 0 }}
               </div>
             </div>
             <div class="border-l border-slate-200/80 dark:border-white/[0.04]">
               <div class="text-[10px] text-slate-400 font-sans">W / L</div>
               <div class="text-xs font-bold mt-0.5 whitespace-nowrap">
-                <span class="text-emerald-600 dark:text-emerald-400">{{ targetsPerformance.get(target.id)?.wins ?? 0 }}W</span>
+                <span class="text-emerald-600 dark:text-emerald-400">{{ targetsStore.targetsPerformance.get(target.id)?.wins ?? 0 }}W</span>
                 <span class="text-slate-400 mx-0.5">-</span>
-                <span class="text-rose-600 dark:text-rose-400">{{ targetsPerformance.get(target.id)?.losses ?? 0 }}L</span>
+                <span class="text-rose-600 dark:text-rose-400">{{ targetsStore.targetsPerformance.get(target.id)?.losses ?? 0 }}L</span>
               </div>
             </div>
             <div class="pt-2 sm:pt-0 border-t sm:border-t-0 sm:border-l border-slate-200/80 dark:border-white/[0.04]">
               <div class="text-[10px] text-slate-400 font-sans">Volume</div>
               <div class="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
-                {{ formatCurrency(targetsPerformance.get(target.id)?.volume, 0) }}
+                {{ formatCurrency(targetsStore.targetsPerformance.get(target.id)?.volume, 0) }}
               </div>
             </div>
             <div class="pt-2 sm:pt-0 border-t sm:border-t-0 border-l border-slate-200/80 dark:border-white/[0.04]">
@@ -295,12 +263,12 @@ async function handleDelete(id: string, alias: string): Promise<void> {
               <div
                 class="text-xs font-bold mt-0.5"
                 :class="
-                  (targetsPerformance.get(target.id)?.realizedPnl ?? 0) >= 0
+                  (targetsStore.targetsPerformance.get(target.id)?.realizedPnl ?? 0) >= 0
                     ? 'text-emerald-600 dark:text-emerald-400'
                     : 'text-rose-600 dark:text-rose-400'
                 "
               >
-                {{ formatSignedCurrency(targetsPerformance.get(target.id)?.realizedPnl) }}
+                {{ formatSignedCurrency(targetsStore.targetsPerformance.get(target.id)?.realizedPnl) }}
               </div>
             </div>
           </div>
@@ -365,30 +333,30 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             <SortableTh
               label="Trades"
               field="trades"
-              :active-field="sortBy"
-              :sort-order="sortOrder"
+              :active-field="targetsStore.sortBy"
+              :sort-order="targetsStore.sortOrder"
               @sort="toggleSort"
             />
             <SortableTh
               label="W / L"
               field="wl"
-              :active-field="sortBy"
-              :sort-order="sortOrder"
+              :active-field="targetsStore.sortBy"
+              :sort-order="targetsStore.sortOrder"
               @sort="toggleSort"
             />
             <SortableTh
               label="% Victoire"
               field="winRate"
-              :active-field="sortBy"
-              :sort-order="sortOrder"
+              :active-field="targetsStore.sortBy"
+              :sort-order="targetsStore.sortOrder"
               @sort="toggleSort"
             />
             <th class="py-3 px-4 whitespace-nowrap">Volume</th>
             <SortableTh
               label="Gain Net"
               field="realizedPnl"
-              :active-field="sortBy"
-              :sort-order="sortOrder"
+              :active-field="targetsStore.sortBy"
+              :sort-order="targetsStore.sortOrder"
               @sort="toggleSort"
             />
             <th class="py-3 px-4 sm:px-6 text-right whitespace-nowrap">Actions</th>
@@ -396,7 +364,7 @@ async function handleDelete(id: string, alias: string): Promise<void> {
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-slate-800/40 text-slate-700 dark:text-slate-200">
           <tr
-            v-for="target in paginatedItems"
+            v-for="target in targetsStore.paginatedTargets"
             :key="target.id"
             class="hover:bg-slate-50/80 dark:hover:bg-slate-800/20 transition group"
           >
@@ -460,47 +428,47 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             </td>
 
             <td class="py-3 px-4 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-              {{ targetsPerformance.get(target.id)?.trades ?? 0 }}
+              {{ targetsStore.targetsPerformance.get(target.id)?.trades ?? 0 }}
             </td>
 
             <td class="py-3 px-4 font-mono whitespace-nowrap">
               <span class="text-emerald-600 dark:text-emerald-400 font-semibold">
-                {{ targetsPerformance.get(target.id)?.wins ?? 0 }}W
+                {{ targetsStore.targetsPerformance.get(target.id)?.wins ?? 0 }}W
               </span>
               <span class="text-slate-400 mx-1">-</span>
               <span class="text-rose-600 dark:text-rose-400 font-semibold">
-                {{ targetsPerformance.get(target.id)?.losses ?? 0 }}L
+                {{ targetsStore.targetsPerformance.get(target.id)?.losses ?? 0 }}L
               </span>
             </td>
 
             <td class="py-3 px-4 whitespace-nowrap">
               <AppBadge
                 :variant="
-                  (targetsPerformance.get(target.id)?.totalClosed ?? 0) === 0
+                  (targetsStore.targetsPerformance.get(target.id)?.totalClosed ?? 0) === 0
                     ? 'neutral'
-                    : (targetsPerformance.get(target.id)?.winRate ?? 0) >= 50
+                    : (targetsStore.targetsPerformance.get(target.id)?.winRate ?? 0) >= 50
                       ? 'success'
                       : 'danger'
                 "
                 size="xs"
               >
-                {{ (targetsPerformance.get(target.id)?.winRate ?? 0).toFixed(1) }}%
+                {{ (targetsStore.targetsPerformance.get(target.id)?.winRate ?? 0).toFixed(1) }}%
               </AppBadge>
             </td>
 
             <td class="py-3 px-4 font-mono text-slate-700 dark:text-slate-200 whitespace-nowrap">
-              {{ formatCurrency(targetsPerformance.get(target.id)?.volume) }}
+              {{ formatCurrency(targetsStore.targetsPerformance.get(target.id)?.volume) }}
             </td>
 
             <td
               class="py-3 px-4 font-mono font-bold whitespace-nowrap"
               :class="
-                (targetsPerformance.get(target.id)?.realizedPnl ?? 0) >= 0
+                (targetsStore.targetsPerformance.get(target.id)?.realizedPnl ?? 0) >= 0
                   ? 'text-emerald-600 dark:text-emerald-400'
                   : 'text-rose-600 dark:text-rose-400'
               "
             >
-              {{ formatSignedCurrency(targetsPerformance.get(target.id)?.realizedPnl) }}
+              {{ formatSignedCurrency(targetsStore.targetsPerformance.get(target.id)?.realizedPnl) }}
             </td>
 
             <td class="py-3 px-4 sm:px-6 text-right whitespace-nowrap">
@@ -525,7 +493,7 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             </td>
           </tr>
 
-          <tr v-if="paginatedItems.length === 0">
+          <tr v-if="targetsStore.paginatedTargets.length === 0">
             <td colspan="10">
               <AppEmptyState
                 icon="target"
@@ -540,14 +508,14 @@ async function handleDelete(id: string, alias: string): Promise<void> {
 
     <!-- Pagination globale (20/page ajustable) -->
     <AppPagination
-      v-if="totalItems > 0"
-      :page="page"
-      :page-size="pageSize"
-      :total-items="totalItems"
-      :total-pages="totalPages"
+      v-if="targetsStore.totalItems > 0"
+      :page="targetsStore.page"
+      :page-size="targetsStore.pageSize"
+      :total-items="targetsStore.totalItems"
+      :total-pages="targetsStore.totalPages"
       item-label="baleines"
-      @update:page="setPage"
-      @update:page-size="setPageSize"
+      @update:page="(p) => targetsStore.setPage(p)"
+      @update:page-size="(s) => targetsStore.setPageSize(s)"
     />
 
     <!-- Modale Création / Édition -->

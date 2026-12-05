@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import type { SortOrder } from "@lotso-trading/shared";
 import { computed, onMounted, ref } from "vue";
-import { usePagination } from "../composables/use-pagination.ts";
 import { useLast24hSummaryStore } from "../stores/use-last-24h-summary.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
-import { usePositionsStore } from "../stores/use-positions.store.ts";
+import { type OpenPositionSortField, usePositionsStore } from "../stores/use-positions.store.ts";
 import {
     formatCurrency,
     formatLocalIsoDate,
@@ -28,14 +26,10 @@ const positionsStore = usePositionsStore();
 const last24hStore = useLast24hSummaryStore();
 const metricsStore = useMetricsStore();
 
-const viewMode = ref<"CARDS" | "TABLE">("CARDS");
+export type { OpenPositionSortField };
+
 const syncMessage = ref<string | null>(null);
 const syncTone = ref<"info" | "warning">("info");
-
-export type OpenPositionSortField = "expiry" | "invested" | "payout" | "currentValue" | "openedAt";
-
-const sortField = ref<OpenPositionSortField>("expiry");
-const sortOrder = ref<SortOrder>("asc");
 
 const viewOptions = [
     { value: "CARDS" as const, label: "Cartes", icon: "layout-grid" as const },
@@ -68,64 +62,14 @@ const realizedPnlAll = computed(() => {
         : last24hStore.totalsAll.netPnl;
 });
 
-function getEndDateTimestamp(isoDate?: string): number {
-    if (!isoDate) return Number.POSITIVE_INFINITY;
-    const time = new Date(isoDate).getTime();
-    return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
-}
-
-const sortedOpenPositions = computed(() => {
-    const dir = sortOrder.value === "asc" ? 1 : -1;
-    return [...positionsStore.positions].sort((a, b) => {
-        if (sortField.value === "expiry") {
-            const timeA = getEndDateTimestamp(a.endDate);
-            const timeB = getEndDateTimestamp(b.endDate);
-            if (timeA === Number.POSITIVE_INFINITY && timeB === Number.POSITIVE_INFINITY) return 0;
-            if (timeA === Number.POSITIVE_INFINITY) return 1;
-            if (timeB === Number.POSITIVE_INFINITY) return -1;
-            if (timeA !== timeB) return (timeA - timeB) * dir;
-            return (b.totalInvestedUsdc || 0) - (a.totalInvestedUsdc || 0);
-        }
-
-        let cmp = 0;
-        switch (sortField.value) {
-            case "invested":
-                cmp = (a.totalInvestedUsdc || 0) - (b.totalInvestedUsdc || 0);
-                break;
-            case "payout": {
-                const profitA = Math.max(0, (a.totalShares || 0) - (a.totalInvestedUsdc || 0));
-                const profitB = Math.max(0, (b.totalShares || 0) - (b.totalInvestedUsdc || 0));
-                cmp = profitA - profitB;
-                break;
-            }
-            case "currentValue":
-                cmp = (a.currentMarketValueUsdc || 0) - (b.currentMarketValueUsdc || 0);
-                break;
-            case "openedAt":
-                cmp = (a.openedAt || 0) - (b.openedAt || 0);
-                break;
-        }
-        return cmp * dir;
-    });
-});
-
-const { page, pageSize, totalItems, totalPages, paginatedItems, setPage, setPageSize } =
-    usePagination(sortedOpenPositions);
-
 function handleSort(field: string): void {
-    const typed = field as OpenPositionSortField;
-    if (sortField.value === typed) {
-        sortOrder.value = sortOrder.value === "asc" ? "desc" : "asc";
-    } else {
-        sortField.value = typed;
-        sortOrder.value = typed === "expiry" ? "asc" : "desc";
-    }
-    setPage(1);
+    positionsStore.toggleSort(field as OpenPositionSortField);
 }
 
-function toggleSortOrder(): void {
-    sortOrder.value = sortOrder.value === "asc" ? "desc" : "asc";
-    setPage(1);
+function handleSortFieldChange(event: Event): void {
+    const select = event.target as HTMLSelectElement | null;
+    if (!select) return;
+    positionsStore.setSortField(select.value as OpenPositionSortField);
 }
 
 async function handleSyncAndRefresh(): Promise<void> {
@@ -194,7 +138,12 @@ onMounted(async () => {
           <AppIcon name="arrow-right" :size="13" />
         </button>
 
-        <AppSegmentedFilter v-model="viewMode" :options="viewOptions" size="xs" />
+        <AppSegmentedFilter
+          :model-value="positionsStore.viewMode"
+          :options="viewOptions"
+          size="xs"
+          @update:model-value="(val) => positionsStore.setViewMode(val)"
+        />
       </div>
     </div>
 
@@ -268,13 +217,13 @@ onMounted(async () => {
       <!-- Barre de tri -->
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="text-xs text-slate-500 dark:text-slate-400 font-mono">
-          {{ sortedOpenPositions.length }} position(s) en portefeuille
+          {{ positionsStore.sortedPositions.length }} position(s) en portefeuille
         </div>
 
         <div class="flex items-center gap-1.5 text-xs">
           <select
-            v-model="sortField"
-            @change="setPage(1)"
+            :value="positionsStore.sortField"
+            @change="handleSortFieldChange"
             aria-label="Trier les positions ouvertes"
             class="bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
           >
@@ -285,23 +234,23 @@ onMounted(async () => {
 
           <button
             type="button"
-            @click="toggleSortOrder"
+            @click="positionsStore.toggleSortOrder()"
             class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 font-mono text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition"
           >
-            <AppIcon :name="sortOrder === 'asc' ? 'arrow-up' : 'arrow-down'" :size="13" />
-            <span>{{ sortOrder === "asc" ? "ASC" : "DESC" }}</span>
+            <AppIcon :name="positionsStore.sortOrder === 'asc' ? 'arrow-up' : 'arrow-down'" :size="13" />
+            <span>{{ positionsStore.sortOrder === "asc" ? "ASC" : "DESC" }}</span>
           </button>
         </div>
       </div>
 
       <!-- VUE CARTES -->
-      <div v-if="viewMode === 'CARDS'">
+      <div v-if="positionsStore.viewMode === 'CARDS'">
         <div
-          v-if="paginatedItems.length > 0"
+          v-if="positionsStore.paginatedPositions.length > 0"
           class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3.5 sm:gap-4"
         >
           <div
-            v-for="position in paginatedItems"
+            v-for="position in positionsStore.paginatedPositions"
             :key="position.id"
             class="bg-slate-50/70 dark:bg-white/[0.02] hover:bg-slate-100/60 dark:hover:bg-white/[0.04] border border-slate-200/90 dark:border-white/[0.07] rounded-2xl p-4 sm:p-5 space-y-3.5 sm:space-y-4 transition flex flex-col justify-between shadow-xs"
           >
@@ -424,30 +373,30 @@ onMounted(async () => {
               <SortableTh
                 label="Échéance"
                 field="expiry"
-                :active-field="sortField"
-                :sort-order="sortOrder"
+                :active-field="positionsStore.sortField"
+                :sort-order="positionsStore.sortOrder"
                 @sort="handleSort"
               />
               <th class="py-3 px-4 whitespace-nowrap">Parts / Cote</th>
               <SortableTh
                 label="Mise"
                 field="invested"
-                :active-field="sortField"
-                :sort-order="sortOrder"
+                :active-field="positionsStore.sortField"
+                :sort-order="positionsStore.sortOrder"
                 @sort="handleSort"
               />
               <SortableTh
                 label="Carnet"
                 field="currentValue"
-                :active-field="sortField"
-                :sort-order="sortOrder"
+                :active-field="positionsStore.sortField"
+                :sort-order="positionsStore.sortOrder"
                 @sort="handleSort"
               />
               <SortableTh
                 label="Si Victoire"
                 field="payout"
-                :active-field="sortField"
-                :sort-order="sortOrder"
+                :active-field="positionsStore.sortField"
+                :sort-order="positionsStore.sortOrder"
                 align="right"
                 @sort="handleSort"
               />
@@ -456,7 +405,7 @@ onMounted(async () => {
 
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50 text-slate-700 dark:text-slate-200">
             <tr
-              v-for="position in paginatedItems"
+              v-for="position in positionsStore.paginatedPositions"
               :key="position.id"
               class="hover:bg-slate-50/80 dark:hover:bg-slate-800/25 transition"
             >
@@ -553,7 +502,7 @@ onMounted(async () => {
               </td>
             </tr>
 
-            <tr v-if="paginatedItems.length === 0">
+            <tr v-if="positionsStore.paginatedPositions.length === 0">
               <td colspan="7">
                 <AppEmptyState
                   icon="layers"
@@ -569,14 +518,14 @@ onMounted(async () => {
 
     <!-- Pagination globale (20 par page, ajustable) -->
     <AppPagination
-      v-if="totalItems > 0"
-      :page="page"
-      :page-size="pageSize"
-      :total-items="totalItems"
-      :total-pages="totalPages"
+      v-if="positionsStore.totalItems > 0"
+      :page="positionsStore.page"
+      :page-size="positionsStore.pageSize"
+      :total-items="positionsStore.totalItems"
+      :total-pages="positionsStore.totalPages"
       item-label="positions ouvertes"
-      @update:page="setPage"
-      @update:page-size="setPageSize"
+      @update:page="(p) => positionsStore.setPage(p)"
+      @update:page-size="(s) => positionsStore.setPageSize(s)"
     />
   </div>
 </template>

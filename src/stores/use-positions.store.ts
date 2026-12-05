@@ -1,8 +1,32 @@
-import type { OpenPosition, SyncRequestResponse } from "@lotso-trading/shared";
+import type { OpenPosition, SortOrder, SyncRequestResponse } from "@lotso-trading/shared";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { api } from "../api/http-client.ts";
+import { DEFAULT_PAGE_SIZE, usePagination } from "../composables/use-pagination.ts";
 import { isClosedPositionWin } from "../utils/closed-outcome.ts";
+import { readStoredEnum, readStoredPageSize, usePersistedRef } from "../utils/filter-storage.ts";
+import {
+    type OpenPositionSortField,
+    type PositionsViewMode,
+    sortOpenPositions,
+} from "../utils/positions-sort.ts";
+
+export type { OpenPositionSortField, PositionsViewMode };
+
+const VIEW_MODES: readonly PositionsViewMode[] = ["CARDS", "TABLE"];
+const SORT_FIELDS: readonly OpenPositionSortField[] = [
+    "expiry",
+    "invested",
+    "payout",
+    "currentValue",
+    "openedAt",
+];
+const SORT_ORDERS: readonly SortOrder[] = ["asc", "desc"];
+
+const STORAGE_KEY_VIEW_MODE = "pm_positions_view_mode";
+const STORAGE_KEY_SORT_FIELD = "pm_positions_sort_field";
+const STORAGE_KEY_SORT_ORDER = "pm_positions_sort_order";
+const STORAGE_KEY_PAGE_SIZE = "pm_positions_page_size";
 
 export const usePositionsStore = defineStore("positions", () => {
     const positions = ref<OpenPosition[]>([]);
@@ -11,6 +35,25 @@ export const usePositionsStore = defineStore("positions", () => {
     const isSettling = ref(false);
     const lastRefreshedAt = ref<number | null>(null);
     const lastSyncFeedback = ref<string | null>(null);
+
+    // Filtres, tri & pagination de l'inventaire des positions ouvertes
+    const viewMode = usePersistedRef<PositionsViewMode>(
+        STORAGE_KEY_VIEW_MODE,
+        readStoredEnum(STORAGE_KEY_VIEW_MODE, VIEW_MODES, "CARDS")
+    );
+    const sortField = usePersistedRef<OpenPositionSortField>(
+        STORAGE_KEY_SORT_FIELD,
+        readStoredEnum(STORAGE_KEY_SORT_FIELD, SORT_FIELDS, "expiry")
+    );
+    const sortOrder = usePersistedRef<SortOrder>(
+        STORAGE_KEY_SORT_ORDER,
+        readStoredEnum(STORAGE_KEY_SORT_ORDER, SORT_ORDERS, "asc")
+    );
+    const page = ref(1);
+    const pageSize = usePersistedRef<number>(
+        STORAGE_KEY_PAGE_SIZE,
+        readStoredPageSize(STORAGE_KEY_PAGE_SIZE, DEFAULT_PAGE_SIZE)
+    );
 
     const totalUnrealizedPnlUsdc = computed(() => {
         return positions.value.reduce((acc, pos) => acc + (pos.unrealizedPnlUsdc || 0), 0);
@@ -63,15 +106,51 @@ export const usePositionsStore = defineStore("positions", () => {
     });
 
     const openPositionsSortedByExpiry = computed(() => {
-        return [...positions.value].sort((a, b) => {
-            const timeA = a.endDate ? new Date(a.endDate).getTime() : Number.POSITIVE_INFINITY;
-            const timeB = b.endDate ? new Date(b.endDate).getTime() : Number.POSITIVE_INFINITY;
-            const safeA = Number.isNaN(timeA) ? Number.POSITIVE_INFINITY : timeA;
-            const safeB = Number.isNaN(timeB) ? Number.POSITIVE_INFINITY : timeB;
-            if (safeA !== safeB) return safeA - safeB;
-            return (b.totalInvestedUsdc || 0) - (a.totalInvestedUsdc || 0);
-        });
+        return sortOpenPositions(positions.value, "expiry", "asc");
     });
+
+    const sortedPositions = computed(() => {
+        return sortOpenPositions(positions.value, sortField.value, sortOrder.value);
+    });
+
+    const {
+        totalItems,
+        totalPages,
+        paginatedItems: paginatedPositions,
+        setPage,
+        setPageSize,
+    } = usePagination(sortedPositions, { page, pageSize });
+
+    function setViewMode(mode: PositionsViewMode): void {
+        viewMode.value = mode;
+    }
+
+    function setSortField(field: OpenPositionSortField): void {
+        sortField.value = field;
+        setPage(1);
+    }
+
+    function toggleSort(field: OpenPositionSortField): void {
+        if (sortField.value === field) {
+            sortOrder.value = sortOrder.value === "asc" ? "desc" : "asc";
+        } else {
+            sortField.value = field;
+            sortOrder.value = field === "expiry" ? "asc" : "desc";
+        }
+        setPage(1);
+    }
+
+    function toggleSortOrder(): void {
+        sortOrder.value = sortOrder.value === "asc" ? "desc" : "asc";
+        setPage(1);
+    }
+
+    function resetFilters(): void {
+        viewMode.value = "CARDS";
+        sortField.value = "expiry";
+        sortOrder.value = "asc";
+        setPage(1);
+    }
 
     async function fetchPositions(): Promise<void> {
         isLoading.value = true;
@@ -175,6 +254,15 @@ export const usePositionsStore = defineStore("positions", () => {
         isSettling,
         lastRefreshedAt,
         lastSyncFeedback,
+        viewMode,
+        sortField,
+        sortOrder,
+        page,
+        pageSize,
+        totalItems,
+        totalPages,
+        sortedPositions,
+        paginatedPositions,
         totalUnrealizedPnlUsdc,
         totalPositionsValueUsdc,
         totalInvestedUsdc,
@@ -187,6 +275,13 @@ export const usePositionsStore = defineStore("positions", () => {
         winRatePercent,
         roiClosedPercent,
         openPositionsSortedByExpiry,
+        setViewMode,
+        setSortField,
+        toggleSort,
+        toggleSortOrder,
+        setPage,
+        setPageSize,
+        resetFilters,
         fetchPositions,
         fetchClosedPositions,
         requestBotSyncAndRefresh,

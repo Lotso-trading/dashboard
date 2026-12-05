@@ -4,19 +4,35 @@ import { ref } from "vue";
 import { api } from "../api/http-client.ts";
 import { DEFAULT_PAGE_SIZE } from "../composables/use-pagination.ts";
 import { isClosedPositionWin } from "../utils/closed-outcome.ts";
+import { readStoredEnum, readStoredPageSize, usePersistedRef } from "../utils/filter-storage.ts";
 import {
     createEmptyClosedTotals,
     type PositionFilterStatus,
 } from "./use-last-24h-summary.store.ts";
 
+const POSITION_FILTER_STATUSES: readonly PositionFilterStatus[] = [
+    "ALL",
+    "WIN",
+    "LOSS",
+    "CANCELLED",
+];
+const STORAGE_KEY_STATUS_FILTER = "pm_closed_journal_status_filter";
+const STORAGE_KEY_PAGE_SIZE = "pm_closed_journal_page_size";
+
 export const useClosedJournalStore = defineStore("closedJournal", () => {
     const items = ref<OpenPosition[]>([]);
     const total = ref(0);
     const page = ref(1);
-    const pageSize = ref(DEFAULT_PAGE_SIZE);
+    const pageSize = usePersistedRef<number>(
+        STORAGE_KEY_PAGE_SIZE,
+        readStoredPageSize(STORAGE_KEY_PAGE_SIZE, DEFAULT_PAGE_SIZE)
+    );
     const totalPages = ref(1);
     const isLoading = ref(false);
-    const filterStatus = ref<PositionFilterStatus>("ALL");
+    const filterStatus = usePersistedRef<PositionFilterStatus>(
+        STORAGE_KEY_STATUS_FILTER,
+        readStoredEnum(STORAGE_KEY_STATUS_FILTER, POSITION_FILTER_STATUSES, "ALL")
+    );
     const totals = ref<ClosedPositionsTotals>(createEmptyClosedTotals());
     const unfilteredTotals = ref<ClosedPositionsTotals>(createEmptyClosedTotals());
     const unfilteredCount = ref(0);
@@ -29,11 +45,20 @@ export const useClosedJournalStore = defineStore("closedJournal", () => {
         page.value = Math.max(1, targetPage);
 
         try {
-            const res = await api.getClosedPositionsPaginated({
-                page: page.value,
-                limit: pageSize.value,
-                status: filterStatus.value,
-            });
+            const needsUnfilteredSummary =
+                filterStatus.value !== "ALL" && unfilteredTotals.value.count === 0;
+            const summaryPromise = needsUnfilteredSummary
+                ? api.getClosedSummary().catch(() => null)
+                : Promise.resolve(null);
+
+            const [res, summary] = await Promise.all([
+                api.getClosedPositionsPaginated({
+                    page: page.value,
+                    limit: pageSize.value,
+                    status: filterStatus.value,
+                }),
+                summaryPromise,
+            ]);
 
             items.value = res.items;
             total.value = res.total;
@@ -43,6 +68,9 @@ export const useClosedJournalStore = defineStore("closedJournal", () => {
             if (filterStatus.value === "ALL") {
                 unfilteredCount.value = res.total;
                 unfilteredTotals.value = totals.value;
+            } else if (summary) {
+                unfilteredCount.value = summary.count;
+                unfilteredTotals.value = summary;
             }
         } catch (err: unknown) {
             console.warn("[ClosedJournalStore] Erreur chargement journal clôturé:", err);
@@ -51,7 +79,7 @@ export const useClosedJournalStore = defineStore("closedJournal", () => {
         }
     }
 
-    async function loadInitial(status: PositionFilterStatus = "ALL"): Promise<void> {
+    async function loadInitial(status?: PositionFilterStatus): Promise<void> {
         await loadPage(1, status);
     }
 
@@ -66,6 +94,10 @@ export const useClosedJournalStore = defineStore("closedJournal", () => {
 
     async function setFilterStatus(status: PositionFilterStatus): Promise<void> {
         await loadPage(1, status);
+    }
+
+    async function resetFilters(): Promise<void> {
+        await loadPage(1, "ALL");
     }
 
     function handlePositionClosed(closedPos: OpenPosition): void {
@@ -114,6 +146,7 @@ export const useClosedJournalStore = defineStore("closedJournal", () => {
         setPage,
         setPageSize,
         setFilterStatus,
+        resetFilters,
         handlePositionClosed,
     };
 });

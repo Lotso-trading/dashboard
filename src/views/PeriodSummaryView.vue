@@ -40,7 +40,7 @@ function handleSort(field: string): void {
 }
 
 onMounted(async () => {
-    await store.loadPage(1);
+    await store.loadPage();
 });
 </script>
 

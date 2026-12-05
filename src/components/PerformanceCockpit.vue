@@ -24,6 +24,9 @@ const dashboard = computed(() => metricsStore.performanceDashboard);
 const isLoading = computed(() => metricsStore.isDashboardLoading);
 const selectedPeriod = computed(() => metricsStore.dashboardFilter.period);
 const selectedTarget = computed(() => metricsStore.dashboardFilter.targetAddress);
+const normalizedSelectedTarget = computed(() =>
+    selectedTarget.value === "ALL" ? "ALL" : selectedTarget.value.toLowerCase()
+);
 
 const whaleOptions = computed(() => {
     const byAddr = new Map<
@@ -55,6 +58,12 @@ const whaleOptions = computed(() => {
 
     return Array.from(byAddr.values()).sort((a, b) => a.label.localeCompare(b.label, "fr"));
 });
+
+const hasSelectedWhaleOption = computed(
+    () =>
+        normalizedSelectedTarget.value === "ALL" ||
+        whaleOptions.value.some((w) => w.address === normalizedSelectedTarget.value)
+);
 
 const selectedWhaleLabel = computed(() => {
     if (selectedTarget.value === "ALL") return null;
@@ -126,11 +135,17 @@ function onSelectTargetChange(event: Event): void {
           <div class="flex items-center gap-1.5 max-w-full">
             <select
               aria-label="Filtrer par baleine suivie"
-              :value="selectedTarget"
+              :value="normalizedSelectedTarget"
               @change="onSelectTargetChange"
               class="h-8 max-w-full px-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0E14] text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
             >
               <option value="ALL">Toutes les baleines ({{ whaleOptions.length }})</option>
+              <option
+                v-if="selectedTarget !== 'ALL' && !hasSelectedWhaleOption"
+                :value="normalizedSelectedTarget"
+              >
+                {{ selectedWhaleLabel }}
+              </option>
               <option v-for="w in whaleOptions" :key="w.address" :value="w.address">
                 {{ w.label }} ({{ w.replicatedCount }} rep. / {{ w.rejectedCount }} rej.)
               </option>

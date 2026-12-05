@@ -29,9 +29,9 @@ import AppIcon from "./ui/AppIcon.vue";
 
 const metricsStore = useMetricsStore();
 
-const showBotReal = ref(true);
-const showCounterfactual = ref(true);
-const showMarkers = ref(true);
+const showBotReal = computed(() => metricsStore.rejectionChartFilter.showBotReal);
+const showCounterfactual = computed(() => metricsStore.rejectionChartFilter.showCounterfactual);
+const showMarkers = computed(() => metricsStore.rejectionChartFilter.showMarkers);
 
 const hoveredMarker = ref<PerformanceHighlightMarker | null>(null);
 const pinnedMarkerKey = ref<string | null>(null);
@@ -229,7 +229,7 @@ const netProtectionLabel = computed(() => {
       <div class="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-[#0B0E14] p-1 rounded-xl text-[11px]">
         <button
           type="button"
-          @click="showBotReal = !showBotReal"
+          @click="metricsStore.toggleRejectionChartLine('botReal')"
           :class="[
             'px-2 py-1 rounded-lg transition flex items-center gap-1.5 cursor-pointer',
             showBotReal
@@ -242,7 +242,7 @@ const netProtectionLabel = computed(() => {
         </button>
         <button
           type="button"
-          @click="showCounterfactual = !showCounterfactual"
+          @click="metricsStore.toggleRejectionChartLine('counterfactual')"
           :class="[
             'px-2 py-1 rounded-lg transition flex items-center gap-1.5 cursor-pointer',
             showCounterfactual
@@ -255,7 +255,7 @@ const netProtectionLabel = computed(() => {
         </button>
         <button
           type="button"
-          @click="showMarkers = !showMarkers"
+          @click="metricsStore.toggleRejectionChartMarkers()"
           :class="[
             'px-2 py-1 rounded-lg transition cursor-pointer',
             showMarkers

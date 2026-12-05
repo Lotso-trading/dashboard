@@ -35,6 +35,15 @@ import {
 import { RISK_PRESETS } from "../src/utils/risk-presets.ts";
 import { computeTargetPerformance, sortTargets } from "../src/utils/targets-sort.ts";
 
+function resetTestPinia(): void {
+    try {
+        globalThis.localStorage?.clear();
+    } catch {
+        // Ignore si localStorage indisponible
+    }
+    setActivePinia(createPinia());
+}
+
 Deno.test("usePagination - pagine à 20 par défaut, ajuste pageSize et clamp la page", async () => {
     const source = ref(Array.from({ length: 45 }, (_, i) => i + 1));
     const pager = usePagination(source);
@@ -144,7 +153,7 @@ Deno.test("sortTargets - trie par W/L, winRate, gain (realizedPnl) et trades en 
 });
 
 Deno.test("useTradesStore - gère filtres multi-critères, tri et pagination", async () => {
-    setActivePinia(createPinia());
+    resetTestPinia();
     const origGetTrades = api.getTrades;
 
     try {
@@ -215,11 +224,12 @@ Deno.test("useTradesStore - gère filtres multi-critères, tri et pagination", a
         assertEquals(store.sortOrder, "desc");
     } finally {
         api.getTrades = origGetTrades;
+        resetTestPinia();
     }
 });
 
 Deno.test("usePeriodSummaryStore - change la granularité, le tri et la pagination", async () => {
-    setActivePinia(createPinia());
+    resetTestPinia();
     const origGetPeriodSummary = api.getPeriodSummary;
 
     try {
@@ -291,6 +301,7 @@ Deno.test("usePeriodSummaryStore - change la granularité, le tri et la paginati
         assertEquals(lastParams.sortOrder, "desc");
     } finally {
         api.getPeriodSummary = origGetPeriodSummary;
+        resetTestPinia();
     }
 });
 

@@ -39,8 +39,8 @@ const {
 
 const isWalletModalOpen = ref(false);
 const walletModalAction = ref<"DEPOSIT" | "WITHDRAW">("DEPOSIT");
-const uiMode = ref<"SIMPLE" | "EXPERT">("SIMPLE");
-const showPriorityOrder = ref(false);
+const uiMode = computed(() => configStore.uiMode);
+const showPriorityOrder = computed(() => configStore.showPriorityOrder);
 const isTogglingBot = ref(false);
 
 const uiModeOptions = [
@@ -365,7 +365,12 @@ async function handleSave(): Promise<void> {
       </template>
 
       <template #actions>
-        <AppSegmentedFilter v-model="uiMode" :options="uiModeOptions" size="xs" />
+        <AppSegmentedFilter
+          :model-value="uiMode"
+          :options="uiModeOptions"
+          size="xs"
+          @update:model-value="(val) => configStore.setUiMode(val)"
+        />
       </template>
     </AppPageHeader>
 
@@ -1278,7 +1283,7 @@ async function handleSave(): Promise<void> {
         >
           <button
             type="button"
-            @click="showPriorityOrder = !showPriorityOrder"
+            @click="configStore.togglePriorityOrder()"
             class="w-full flex items-center justify-between text-xs font-bold text-slate-900 dark:text-white cursor-pointer"
           >
             <span class="inline-flex items-center gap-2">

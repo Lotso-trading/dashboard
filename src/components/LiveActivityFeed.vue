@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { TradeModeFilter, TradeSortField } from "@lotso-trading/shared";
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
 import {
     type TradeSideFilter,
@@ -68,6 +68,12 @@ const hasActiveFilters = computed(() => {
     );
 });
 
+const hasMissingSelectedTarget = computed(() => {
+    const addr = tradesStore.filterTargetAddress;
+    if (addr === "ALL") return false;
+    return !targetsStore.targets.some((t) => t.address.toLowerCase() === addr.toLowerCase());
+});
+
 function getWhaleName(address: string): string {
     const target = targetsStore.targets.find(
         (t) => t.address.toLowerCase() === address.toLowerCase()
@@ -103,13 +109,34 @@ function handleSort(field: string): void {
 }
 
 async function handleResetFilters(): Promise<void> {
+    if (searchTimer) {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+    }
     localSearch.value = "";
     await tradesStore.resetFilters();
 }
 
+watch(
+    () => tradesStore.searchQuery,
+    (next) => {
+        if (localSearch.value !== next) {
+            localSearch.value = next;
+        }
+    }
+);
+
+onBeforeUnmount(() => {
+    if (searchTimer) {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+        void tradesStore.setSearch(localSearch.value);
+    }
+});
+
 onMounted(async () => {
-    if (tradesStore.trades.length === 0) {
-        await tradesStore.loadPage(1);
+    if (!tradesStore.hasLoaded && tradesStore.trades.length === 0) {
+        await tradesStore.loadPage();
     }
 });
 </script>
@@ -188,6 +215,9 @@ onMounted(async () => {
         class="flex-1 min-w-[140px] sm:flex-none sm:max-w-[180px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:border-rose-500 cursor-pointer"
       >
         <option value="ALL">Baleines : Toutes</option>
+        <option v-if="hasMissingSelectedTarget" :value="tradesStore.filterTargetAddress">
+          {{ getWhaleName(tradesStore.filterTargetAddress) }}
+        </option>
         <option v-for="t in targetsStore.targets" :key="t.id" :value="t.address">
           {{ t.alias }}
         </option>

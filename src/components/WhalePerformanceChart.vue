@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import type { WhaleComparisonRow } from "@lotso-trading/shared";
-import { computed, ref } from "vue";
+import { computed } from "vue";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { formatCurrency, formatSignedCurrency, formatSignedPercent } from "../utils/formatters.ts";
 import AppBadge from "./ui/AppBadge.vue";
 import AppIcon from "./ui/AppIcon.vue";
 
-type SortKey = "botPnlUsdc" | "replicatedCount" | "rejectedCount";
-
 const metricsStore = useMetricsStore();
-const sortBy = ref<SortKey>("botPnlUsdc");
+const sortBy = computed(() => metricsStore.whaleBreakdownSortBy);
 
 const rows = computed<WhaleComparisonRow[]>(() => {
     const list = [...(metricsStore.performanceDashboard?.whaleBreakdown ?? [])];
@@ -58,7 +56,7 @@ function getBarWidthPercent(val: number): number {
       >
         <button
           type="button"
-          @click="sortBy = 'botPnlUsdc'"
+          @click="metricsStore.setWhaleBreakdownSortBy('botPnlUsdc')"
           :class="[
             'px-2 py-1 rounded-lg transition cursor-pointer',
             sortBy === 'botPnlUsdc'
@@ -70,7 +68,7 @@ function getBarWidthPercent(val: number): number {
         </button>
         <button
           type="button"
-          @click="sortBy = 'replicatedCount'"
+          @click="metricsStore.setWhaleBreakdownSortBy('replicatedCount')"
           :class="[
             'px-2 py-1 rounded-lg transition cursor-pointer',
             sortBy === 'replicatedCount'
@@ -82,7 +80,7 @@ function getBarWidthPercent(val: number): number {
         </button>
         <button
           type="button"
-          @click="sortBy = 'rejectedCount'"
+          @click="metricsStore.setWhaleBreakdownSortBy('rejectedCount')"
           :class="[
             'px-2 py-1 rounded-lg transition cursor-pointer',
             sortBy === 'rejectedCount'

@@ -4,7 +4,9 @@ import {
     type RiskConfig,
     simulateOrderDecision,
 } from "@lotso-trading/shared";
-import { computed, ref } from "vue";
+import { storeToRefs } from "pinia";
+import { computed } from "vue";
+import { useConfigStore } from "../stores/use-config.store.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
 import { formatCurrency } from "../utils/formatters.ts";
 import { LIMITING_FACTOR_LABELS } from "../utils/risk-presets.ts";
@@ -21,21 +23,29 @@ const props = defineProps<{
 }>();
 
 const targetsStore = useTargetsStore();
-
-const selectedTargetId = ref<string>("GENERIC");
-const simWhaleAmount = ref<number>(250);
-const simMarketPrice = ref<number>(0.45);
-const simCurrentMarketExposure = ref<number>(0);
-const simCurrentTargetExposure = ref<number>(0);
-const showAdvancedSimContext = ref<boolean>(false);
+const configStore = useConfigStore();
+const { simulatorState } = storeToRefs(configStore);
 
 const selectedTarget = computed(() => {
-    if (selectedTargetId.value === "GENERIC") return null;
-    return targetsStore.targets.find((t) => t.id === selectedTargetId.value) ?? null;
+    if (simulatorState.value.selectedTargetId === "GENERIC") return null;
+    return targetsStore.targets.find((t) => t.id === simulatorState.value.selectedTargetId) ?? null;
 });
 
+const effectiveSelectedTargetId = computed(() =>
+    selectedTarget.value ? simulatorState.value.selectedTargetId : "GENERIC"
+);
+
+function handleTargetChange(event: Event): void {
+    const select = event.target as HTMLSelectElement | null;
+    if (!select) return;
+    simulatorState.value.selectedTargetId = select.value;
+}
+
 const simulation = computed(() => {
-    const safePrice = Math.min(0.99, Math.max(0.01, Number(simMarketPrice.value || 0.5)));
+    const safePrice = Math.min(
+        0.99,
+        Math.max(0.01, Number(simulatorState.value.marketPrice || 0.5))
+    );
     return simulateOrderDecision({
         config: {
             ...props.draftConfig,
@@ -44,12 +54,18 @@ const simulation = computed(() => {
         },
         target: selectedTarget.value,
         effectiveBalanceUsdc: props.budgetBreakdown.botUsableCashUsdc,
-        whaleTradeUsdc: Math.max(0, Number(simWhaleAmount.value || 0)),
+        whaleTradeUsdc: Math.max(0, Number(simulatorState.value.whaleAmount || 0)),
         marketPrice: safePrice,
-        currentMarketExposureUsdc: Math.max(0, Number(simCurrentMarketExposure.value || 0)),
-        currentTargetExposureUsdc: Math.max(0, Number(simCurrentTargetExposure.value || 0)),
+        currentMarketExposureUsdc: Math.max(
+            0,
+            Number(simulatorState.value.currentMarketExposure || 0)
+        ),
+        currentTargetExposureUsdc: Math.max(
+            0,
+            Number(simulatorState.value.currentTargetExposure || 0)
+        ),
         openPositionsCount: props.openPositionsCount,
-        hasExistingPositionOnMarket: Number(simCurrentMarketExposure.value || 0) > 0,
+        hasExistingPositionOnMarket: Number(simulatorState.value.currentMarketExposure || 0) > 0,
     });
 });
 
@@ -97,7 +113,8 @@ const protectedShortfall = computed(
             Si cette baleine trade :
           </label>
           <select
-            v-model="selectedTargetId"
+            :value="effectiveSelectedTargetId"
+            @change="handleTargetChange"
             class="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500 cursor-pointer"
           >
             <option value="GENERIC">Baleine standard (poids 1.0x, sans surcharge)</option>
@@ -115,7 +132,7 @@ const protectedShortfall = computed(
             <div class="relative">
               <span class="absolute inset-y-0 left-0 pl-2.5 flex items-center text-slate-400 text-xs font-mono">$</span>
               <input
-                v-model.number="simWhaleAmount"
+                v-model.number="simulatorState.whaleAmount"
                 type="number"
                 min="0.1"
                 step="10"
@@ -126,10 +143,10 @@ const protectedShortfall = computed(
 
           <div>
             <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-              Cote ({{ Math.round(simMarketPrice * 100) }}% prob.)
+              Cote ({{ Math.round(simulatorState.marketPrice * 100) }}% prob.)
             </label>
             <input
-              v-model.number="simMarketPrice"
+              v-model.number="simulatorState.marketPrice"
               type="number"
               min="0.01"
               max="0.99"
@@ -144,10 +161,10 @@ const protectedShortfall = computed(
             v-for="presetAmt in [5, 50, 250, 1000]"
             :key="presetAmt"
             type="button"
-            @click="simWhaleAmount = presetAmt"
+            @click="simulatorState.whaleAmount = presetAmt"
             :class="[
               'px-2 py-0.5 rounded-md text-[10px] font-mono border transition cursor-pointer',
-              simWhaleAmount === presetAmt
+              simulatorState.whaleAmount === presetAmt
                 ? 'bg-blue-500/10 border-blue-500/40 text-blue-600 dark:text-blue-400 font-semibold'
                 : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:border-slate-300',
             ]"
@@ -157,21 +174,21 @@ const protectedShortfall = computed(
 
           <button
             type="button"
-            @click="showAdvancedSimContext = !showAdvancedSimContext"
+            @click="simulatorState.showAdvancedContext = !simulatorState.showAdvancedContext"
             class="ml-auto text-[10px] text-slate-500 hover:text-blue-500 underline cursor-pointer"
           >
-            {{ showAdvancedSimContext ? "Masquer déjà investi" : "+ Déjà investi ?" }}
+            {{ simulatorState.showAdvancedContext ? "Masquer déjà investi" : "+ Déjà investi ?" }}
           </button>
         </div>
 
         <div
-          v-if="showAdvancedSimContext"
+          v-if="simulatorState.showAdvancedContext"
           class="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80"
         >
           <div>
             <label class="block text-[10px] text-slate-500 mb-0.5">Déjà sur ce marché ($)</label>
             <input
-              v-model.number="simCurrentMarketExposure"
+              v-model.number="simulatorState.currentMarketExposure"
               type="number"
               min="0"
               step="10"
@@ -181,7 +198,7 @@ const protectedShortfall = computed(
           <div>
             <label class="block text-[10px] text-slate-500 mb-0.5">Déjà sur cette baleine ($)</label>
             <input
-              v-model.number="simCurrentTargetExposure"
+              v-model.number="simulatorState.currentTargetExposure"
               type="number"
               min="0"
               step="10"

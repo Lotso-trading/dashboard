@@ -65,7 +65,7 @@ const statusOptions = computed(() => [
 ]);
 
 onMounted(async () => {
-    await store.loadPage(1);
+    await store.loadPage();
 });
 </script>
 

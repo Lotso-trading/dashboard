@@ -4,43 +4,26 @@ import { ref } from "vue";
 import { api } from "../api/http-client.ts";
 import { DEFAULT_PAGE_SIZE } from "../composables/use-pagination.ts";
 import { isClosedPositionWin } from "../utils/closed-outcome.ts";
+import { readStoredEnum, readStoredPageSize, usePersistedRef } from "../utils/filter-storage.ts";
 import { getTimeWindowSinceMs, type TimeWindowScope, toMs } from "../utils/positions-summary.ts";
 
 export type { TimeWindowScope };
 export type PositionFilterStatus = "ALL" | "WIN" | "LOSS" | "CANCELLED";
 
 const DEFAULT_TIME_WINDOW: TimeWindowScope = "TODAY";
+const TIME_WINDOWS: readonly TimeWindowScope[] = ["24H", "TODAY", "ALL_TIME"];
+const POSITION_FILTER_STATUSES: readonly PositionFilterStatus[] = [
+    "ALL",
+    "WIN",
+    "LOSS",
+    "CANCELLED",
+];
+
 const STORAGE_KEY_TABLE_WINDOW = "pm_synthesis_table_window";
 const STORAGE_KEY_SUMMARY_WINDOW = "pm_synthesis_summary_window";
 const STORAGE_KEY_LEDGER_WINDOW = "pm_synthesis_ledger_window";
-
-function isValidTimeWindow(value: string | null): value is TimeWindowScope {
-    return value === "24H" || value === "TODAY" || value === "ALL_TIME";
-}
-
-function readStoredTimeWindow(
-    storageKey: string,
-    fallback: TimeWindowScope = DEFAULT_TIME_WINDOW
-): TimeWindowScope {
-    try {
-        const storage = globalThis.localStorage;
-        if (!storage) return fallback;
-        const saved = storage.getItem(storageKey);
-        return isValidTimeWindow(saved) ? saved : fallback;
-    } catch {
-        return fallback;
-    }
-}
-
-function writeStoredTimeWindow(storageKey: string, value: TimeWindowScope): void {
-    try {
-        const storage = globalThis.localStorage;
-        if (!storage) return;
-        storage.setItem(storageKey, value);
-    } catch {
-        // Ignore les environnements sans localStorage (SSR / Deno sans --location)
-    }
-}
+const STORAGE_KEY_STATUS_FILTER = "pm_synthesis_status_filter";
+const STORAGE_KEY_PAGE_SIZE = "pm_synthesis_page_size";
 
 export function createEmptyClosedTotals(): ClosedPositionsTotals {
     return {
@@ -64,14 +47,29 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
     const items = ref<OpenPosition[]>([]);
     const total = ref(0);
     const page = ref(1);
-    const pageSize = ref(DEFAULT_PAGE_SIZE);
+    const pageSize = usePersistedRef<number>(
+        STORAGE_KEY_PAGE_SIZE,
+        readStoredPageSize(STORAGE_KEY_PAGE_SIZE, DEFAULT_PAGE_SIZE)
+    );
     const totalPages = ref(1);
     const isLoading = ref(false);
 
-    const timeWindow = ref<TimeWindowScope>(readStoredTimeWindow(STORAGE_KEY_TABLE_WINDOW));
-    const summaryWindow = ref<TimeWindowScope>(readStoredTimeWindow(STORAGE_KEY_SUMMARY_WINDOW));
-    const ledgerWindow = ref<TimeWindowScope>(readStoredTimeWindow(STORAGE_KEY_LEDGER_WINDOW));
-    const filterStatus = ref<PositionFilterStatus>("ALL");
+    const timeWindow = usePersistedRef<TimeWindowScope>(
+        STORAGE_KEY_TABLE_WINDOW,
+        readStoredEnum(STORAGE_KEY_TABLE_WINDOW, TIME_WINDOWS, DEFAULT_TIME_WINDOW)
+    );
+    const summaryWindow = usePersistedRef<TimeWindowScope>(
+        STORAGE_KEY_SUMMARY_WINDOW,
+        readStoredEnum(STORAGE_KEY_SUMMARY_WINDOW, TIME_WINDOWS, DEFAULT_TIME_WINDOW)
+    );
+    const ledgerWindow = usePersistedRef<TimeWindowScope>(
+        STORAGE_KEY_LEDGER_WINDOW,
+        readStoredEnum(STORAGE_KEY_LEDGER_WINDOW, TIME_WINDOWS, DEFAULT_TIME_WINDOW)
+    );
+    const filterStatus = usePersistedRef<PositionFilterStatus>(
+        STORAGE_KEY_STATUS_FILTER,
+        readStoredEnum(STORAGE_KEY_STATUS_FILTER, POSITION_FILTER_STATUSES, "ALL")
+    );
 
     // Agrégations globales exactes (non plafonnées à 100) pour 24h / Aujourd'hui / Tout
     const totals24h = ref<ClosedPositionsTotals>(createEmptyClosedTotals());
@@ -117,9 +115,10 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
     ): Promise<void> {
         if (window !== undefined) {
             timeWindow.value = window;
-            writeStoredTimeWindow(STORAGE_KEY_TABLE_WINDOW, window);
         }
-        if (status !== undefined) filterStatus.value = status;
+        if (status !== undefined) {
+            filterStatus.value = status;
+        }
 
         isLoading.value = true;
         page.value = Math.max(1, targetPage);
@@ -179,18 +178,22 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
     function setSummaryWindow(newWindow: TimeWindowScope): void {
         if (summaryWindow.value === newWindow) return;
         summaryWindow.value = newWindow;
-        writeStoredTimeWindow(STORAGE_KEY_SUMMARY_WINDOW, newWindow);
     }
 
     function setLedgerWindow(newWindow: TimeWindowScope): void {
         if (ledgerWindow.value === newWindow) return;
         ledgerWindow.value = newWindow;
-        writeStoredTimeWindow(STORAGE_KEY_LEDGER_WINDOW, newWindow);
     }
 
     async function setFilterStatus(newStatus: PositionFilterStatus): Promise<void> {
         if (filterStatus.value === newStatus) return;
         await loadPage(1, timeWindow.value, newStatus);
+    }
+
+    async function resetFilters(): Promise<void> {
+        summaryWindow.value = DEFAULT_TIME_WINDOW;
+        ledgerWindow.value = DEFAULT_TIME_WINDOW;
+        await loadPage(1, DEFAULT_TIME_WINDOW, "ALL");
     }
 
     function handlePositionClosed(closedPos: OpenPosition): void {
@@ -254,6 +257,7 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
         setSummaryWindow,
         setLedgerWindow,
         setFilterStatus,
+        resetFilters,
         handlePositionClosed,
     };
 });

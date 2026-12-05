@@ -6,12 +6,125 @@ import type {
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { api, type GlobalMetrics, type PerformancePoint } from "../api/http-client.ts";
-import { ALL_REJECTION_CATEGORIES } from "../utils/performance-filter.ts";
+import { readStoredEnum, readStoredJson, usePersistedRef } from "../utils/filter-storage.ts";
+import {
+    ALL_REJECTION_CATEGORIES,
+    type PerformanceScaleMode,
+} from "../utils/performance-filter.ts";
 
 export interface DashboardChartFilterState {
     period: PerformanceWindow;
     targetAddress: string;
     categories: RejectionCategory[];
+}
+
+export interface BotChartFilterState {
+    scaleMode: PerformanceScaleMode;
+    showBotLine: boolean;
+    showWhaleLine: boolean;
+    showCapitalLine: boolean;
+    showMarkers: boolean;
+}
+
+export interface RejectionChartFilterState {
+    showBotReal: boolean;
+    showCounterfactual: boolean;
+    showMarkers: boolean;
+}
+
+export type WhaleBreakdownSortKey = "botPnlUsdc" | "replicatedCount" | "rejectedCount";
+
+const PERFORMANCE_WINDOWS: readonly PerformanceWindow[] = ["1H", "24H", "3J", "1M", "ALL"];
+const SCALE_MODES: readonly PerformanceScaleMode[] = ["PNL_USD", "ROI_PERCENT"];
+const WHALE_SORT_KEYS: readonly WhaleBreakdownSortKey[] = [
+    "botPnlUsdc",
+    "replicatedCount",
+    "rejectedCount",
+];
+
+const STORAGE_KEY_DASHBOARD_FILTER = "pm_cockpit_dashboard_filter";
+const STORAGE_KEY_BOT_CHART_FILTER = "pm_cockpit_bot_chart_filter";
+const STORAGE_KEY_REJECTION_CHART_FILTER = "pm_cockpit_rejection_chart_filter";
+const STORAGE_KEY_WHALE_SORT = "pm_cockpit_whale_sort_by";
+
+function createDefaultDashboardFilter(): DashboardChartFilterState {
+    return {
+        period: "ALL",
+        targetAddress: "ALL",
+        categories: [...ALL_REJECTION_CATEGORIES],
+    };
+}
+
+function createDefaultBotChartFilter(): BotChartFilterState {
+    return {
+        scaleMode: "PNL_USD",
+        showBotLine: true,
+        showWhaleLine: true,
+        showCapitalLine: false,
+        showMarkers: true,
+    };
+}
+
+function createDefaultRejectionChartFilter(): RejectionChartFilterState {
+    return {
+        showBotReal: true,
+        showCounterfactual: true,
+        showMarkers: true,
+    };
+}
+
+function sanitizeDashboardFilter(raw: unknown): DashboardChartFilterState | null {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    const period =
+        typeof obj.period === "string" &&
+        (PERFORMANCE_WINDOWS as readonly string[]).includes(obj.period)
+            ? (obj.period as PerformanceWindow)
+            : "ALL";
+    const targetAddress =
+        typeof obj.targetAddress === "string" && obj.targetAddress.trim().length > 0
+            ? obj.targetAddress.trim()
+            : "ALL";
+    const categories = Array.isArray(obj.categories)
+        ? Array.from(
+              new Set(
+                  obj.categories.filter(
+                      (c): c is RejectionCategory =>
+                          typeof c === "string" &&
+                          (ALL_REJECTION_CATEGORIES as readonly string[]).includes(c)
+                  )
+              )
+          )
+        : [...ALL_REJECTION_CATEGORIES];
+    return { period, targetAddress, categories };
+}
+
+function sanitizeBotChartFilter(raw: unknown): BotChartFilterState | null {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    const scaleMode =
+        typeof obj.scaleMode === "string" &&
+        (SCALE_MODES as readonly string[]).includes(obj.scaleMode)
+            ? (obj.scaleMode as PerformanceScaleMode)
+            : "PNL_USD";
+    return {
+        scaleMode,
+        showBotLine: typeof obj.showBotLine === "boolean" ? obj.showBotLine : true,
+        showWhaleLine: typeof obj.showWhaleLine === "boolean" ? obj.showWhaleLine : true,
+        showCapitalLine: typeof obj.showCapitalLine === "boolean" ? obj.showCapitalLine : false,
+        showMarkers: typeof obj.showMarkers === "boolean" ? obj.showMarkers : true,
+    };
+}
+
+function sanitizeRejectionChartFilter(raw: unknown): RejectionChartFilterState | null {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    return {
+        showBotReal: typeof obj.showBotReal === "boolean" ? obj.showBotReal : true,
+        showCounterfactual:
+            typeof obj.showCounterfactual === "boolean" ? obj.showCounterfactual : true,
+        showMarkers: typeof obj.showMarkers === "boolean" ? obj.showMarkers : true,
+    };
 }
 
 export const useMetricsStore = defineStore("metrics", () => {
@@ -34,11 +147,41 @@ export const useMetricsStore = defineStore("metrics", () => {
 
     const performanceHistory = ref<PerformancePoint[]>([]);
     const performanceDashboard = ref<PerformanceDashboardResponse | null>(null);
-    const dashboardFilter = ref<DashboardChartFilterState>({
-        period: "ALL",
-        targetAddress: "ALL",
-        categories: [...ALL_REJECTION_CATEGORIES],
-    });
+    const dashboardFilter = usePersistedRef<DashboardChartFilterState>(
+        STORAGE_KEY_DASHBOARD_FILTER,
+        readStoredJson(
+            STORAGE_KEY_DASHBOARD_FILTER,
+            sanitizeDashboardFilter,
+            createDefaultDashboardFilter()
+        ),
+        JSON.stringify,
+        true
+    );
+    const botChartFilter = usePersistedRef<BotChartFilterState>(
+        STORAGE_KEY_BOT_CHART_FILTER,
+        readStoredJson(
+            STORAGE_KEY_BOT_CHART_FILTER,
+            sanitizeBotChartFilter,
+            createDefaultBotChartFilter()
+        ),
+        JSON.stringify,
+        true
+    );
+    const rejectionChartFilter = usePersistedRef<RejectionChartFilterState>(
+        STORAGE_KEY_REJECTION_CHART_FILTER,
+        readStoredJson(
+            STORAGE_KEY_REJECTION_CHART_FILTER,
+            sanitizeRejectionChartFilter,
+            createDefaultRejectionChartFilter()
+        ),
+        JSON.stringify,
+        true
+    );
+    const whaleBreakdownSortBy = usePersistedRef<WhaleBreakdownSortKey>(
+        STORAGE_KEY_WHALE_SORT,
+        readStoredEnum(STORAGE_KEY_WHALE_SORT, WHALE_SORT_KEYS, "botPnlUsdc")
+    );
+
     const isLoading = ref(false);
     const isDashboardLoading = ref(false);
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -125,6 +268,49 @@ export const useMetricsStore = defineStore("metrics", () => {
         await fetchPerformanceDashboard();
     }
 
+    function setBotChartScaleMode(mode: PerformanceScaleMode): void {
+        botChartFilter.value.scaleMode = mode;
+    }
+
+    function toggleBotChartLine(line: "bot" | "whale" | "capital"): void {
+        if (line === "bot") {
+            botChartFilter.value.showBotLine = !botChartFilter.value.showBotLine;
+        } else if (line === "whale") {
+            botChartFilter.value.showWhaleLine = !botChartFilter.value.showWhaleLine;
+        } else {
+            botChartFilter.value.showCapitalLine = !botChartFilter.value.showCapitalLine;
+        }
+    }
+
+    function toggleBotChartMarkers(): void {
+        botChartFilter.value.showMarkers = !botChartFilter.value.showMarkers;
+    }
+
+    function toggleRejectionChartLine(line: "botReal" | "counterfactual"): void {
+        if (line === "botReal") {
+            rejectionChartFilter.value.showBotReal = !rejectionChartFilter.value.showBotReal;
+        } else {
+            rejectionChartFilter.value.showCounterfactual =
+                !rejectionChartFilter.value.showCounterfactual;
+        }
+    }
+
+    function toggleRejectionChartMarkers(): void {
+        rejectionChartFilter.value.showMarkers = !rejectionChartFilter.value.showMarkers;
+    }
+
+    function setWhaleBreakdownSortBy(sortBy: WhaleBreakdownSortKey): void {
+        whaleBreakdownSortBy.value = sortBy;
+    }
+
+    async function resetDashboardFilters(): Promise<void> {
+        dashboardFilter.value = createDefaultDashboardFilter();
+        botChartFilter.value = createDefaultBotChartFilter();
+        rejectionChartFilter.value = createDefaultRejectionChartFilter();
+        whaleBreakdownSortBy.value = "botPnlUsdc";
+        await fetchPerformanceDashboard();
+    }
+
     async function resetSimulation(): Promise<boolean> {
         try {
             await api.resetSimulation();
@@ -144,6 +330,9 @@ export const useMetricsStore = defineStore("metrics", () => {
         performanceHistory,
         performanceDashboard,
         dashboardFilter,
+        botChartFilter,
+        rejectionChartFilter,
+        whaleBreakdownSortBy,
         isLoading,
         isDashboardLoading,
         fetchMetrics,
@@ -154,6 +343,13 @@ export const useMetricsStore = defineStore("metrics", () => {
         setDashboardTarget,
         toggleDashboardCategory,
         selectAllDashboardCategories,
+        setBotChartScaleMode,
+        toggleBotChartLine,
+        toggleBotChartMarkers,
+        toggleRejectionChartLine,
+        toggleRejectionChartMarkers,
+        setWhaleBreakdownSortBy,
+        resetDashboardFilters,
         resetSimulation,
     };
 });

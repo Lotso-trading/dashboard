@@ -55,7 +55,7 @@ const filterOptions = computed(() => [
 ]);
 
 onMounted(async () => {
-    await journalStore.loadInitial("ALL");
+    await journalStore.loadPage();
 });
 </script>
 

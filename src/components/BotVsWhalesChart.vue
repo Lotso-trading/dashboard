@@ -8,7 +8,7 @@ import { computed, ref, watch } from "vue";
 import { usePortfolioMetrics } from "../composables/use-portfolio-metrics.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { formatCurrency, formatSignedCurrency, formatSignedPercent } from "../utils/formatters.ts";
-import { formatTooltipDate, type PerformanceScaleMode } from "../utils/performance-filter.ts";
+import { formatTooltipDate } from "../utils/performance-filter.ts";
 import {
     buildEvenNumericTicks,
     buildSvgLinePath,
@@ -26,11 +26,11 @@ import AppIcon from "./ui/AppIcon.vue";
 const metricsStore = useMetricsStore();
 const { totalPortfolioValueUsdc } = usePortfolioMetrics();
 
-const scaleMode = ref<PerformanceScaleMode>("PNL_USD");
-const showBotLine = ref(true);
-const showWhaleLine = ref(true);
-const showCapitalLine = ref(false);
-const showMarkers = ref(true);
+const scaleMode = computed(() => metricsStore.botChartFilter.scaleMode);
+const showBotLine = computed(() => metricsStore.botChartFilter.showBotLine);
+const showWhaleLine = computed(() => metricsStore.botChartFilter.showWhaleLine);
+const showCapitalLine = computed(() => metricsStore.botChartFilter.showCapitalLine);
+const showMarkers = computed(() => metricsStore.botChartFilter.showMarkers);
 
 const hoveredMarker = ref<PerformanceHighlightMarker | null>(null);
 const pinnedMarkerKey = ref<string | null>(null);
@@ -197,7 +197,7 @@ const latestSeries = computed<PerformanceSeriesPoint | null>(() => {
         >
           <button
             type="button"
-            @click="scaleMode = 'PNL_USD'"
+            @click="metricsStore.setBotChartScaleMode('PNL_USD')"
             :class="[
               'px-2.5 py-1 rounded-lg transition cursor-pointer text-[11px] font-mono',
               scaleMode === 'PNL_USD'
@@ -209,7 +209,7 @@ const latestSeries = computed<PerformanceSeriesPoint | null>(() => {
           </button>
           <button
             type="button"
-            @click="scaleMode = 'ROI_PERCENT'"
+            @click="metricsStore.setBotChartScaleMode('ROI_PERCENT')"
             :class="[
               'px-2.5 py-1 rounded-lg transition cursor-pointer text-[11px] font-mono',
               scaleMode === 'ROI_PERCENT'
@@ -227,7 +227,7 @@ const latestSeries = computed<PerformanceSeriesPoint | null>(() => {
         >
           <button
             type="button"
-            @click="showBotLine = !showBotLine"
+            @click="metricsStore.toggleBotChartLine('bot')"
             :class="[
               'px-2 py-1 rounded-lg transition flex items-center gap-1.5 cursor-pointer',
               showBotLine
@@ -240,7 +240,7 @@ const latestSeries = computed<PerformanceSeriesPoint | null>(() => {
           </button>
           <button
             type="button"
-            @click="showWhaleLine = !showWhaleLine"
+            @click="metricsStore.toggleBotChartLine('whale')"
             :class="[
               'px-2 py-1 rounded-lg transition flex items-center gap-1.5 cursor-pointer',
               showWhaleLine
@@ -254,7 +254,7 @@ const latestSeries = computed<PerformanceSeriesPoint | null>(() => {
           <button
             v-if="scaleMode === 'PNL_USD'"
             type="button"
-            @click="showCapitalLine = !showCapitalLine"
+            @click="metricsStore.toggleBotChartLine('capital')"
             :class="[
               'px-2 py-1 rounded-lg transition flex items-center gap-1.5 cursor-pointer',
               showCapitalLine
@@ -267,7 +267,7 @@ const latestSeries = computed<PerformanceSeriesPoint | null>(() => {
           </button>
           <button
             type="button"
-            @click="showMarkers = !showMarkers"
+            @click="metricsStore.toggleBotChartMarkers()"
             :class="[
               'px-2 py-1 rounded-lg transition cursor-pointer',
               showMarkers
