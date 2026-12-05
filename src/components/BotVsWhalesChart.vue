@@ -8,6 +8,7 @@ import { computed, ref, watch } from "vue";
 import { usePortfolioMetrics } from "../composables/use-portfolio-metrics.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { formatCurrency, formatSignedCurrency, formatSignedPercent } from "../utils/formatters.ts";
+import { resolveMarketChoice } from "../utils/market-choice.ts";
 import { formatTooltipDate } from "../utils/performance-filter.ts";
 import {
     buildEvenNumericTicks,
@@ -22,6 +23,7 @@ import {
 } from "../utils/svg-chart.ts";
 import AppBadge from "./ui/AppBadge.vue";
 import AppIcon from "./ui/AppIcon.vue";
+import MarketChoiceBadge from "./ui/MarketChoiceBadge.vue";
 
 const metricsStore = useMetricsStore();
 const { totalPortfolioValueUsdc } = usePortfolioMetrics();
@@ -167,6 +169,10 @@ const inspectedMarker = computed<PerformanceHighlightMarker | null>(() => {
         null
     );
 });
+
+const inspectedChoice = computed(() =>
+    inspectedMarker.value ? resolveMarketChoice(inspectedMarker.value) : null
+);
 
 const latestSeries = computed<PerformanceSeriesPoint | null>(() => {
     const list = series.value;
@@ -442,9 +448,16 @@ const latestSeries = computed<PerformanceSeriesPoint | null>(() => {
         <span class="font-mono text-slate-400">
           {{ formatTooltipDate(inspectedMarker.timestamp, period) }}
         </span>
-        <span v-if="inspectedMarker.marketQuestion" class="text-slate-700 dark:text-slate-300 truncate max-w-md">
-          · {{ inspectedMarker.marketQuestion }}
+        <span v-if="inspectedChoice" class="text-slate-700 dark:text-slate-300 truncate max-w-md">
+          · {{ inspectedChoice.displayTitle }}
         </span>
+        <MarketChoiceBadge
+          v-if="inspectedMarker"
+          :item="inspectedMarker"
+          size="xs"
+          rounded="md"
+          max-width-class="max-w-[160px]"
+        />
       </div>
 
       <div class="font-mono text-[11px] flex flex-wrap items-center gap-3">

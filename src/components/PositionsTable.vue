@@ -11,12 +11,14 @@ import {
     formatUtcIsoDate,
     getRelativeExpiry,
 } from "../utils/formatters.ts";
+import { resolveMarketChoice } from "../utils/market-choice.ts";
 import { getPolymarketUrl } from "../utils/polymarket-url.ts";
 import AppBadge from "./ui/AppBadge.vue";
 import AppEmptyState from "./ui/AppEmptyState.vue";
 import AppIcon from "./ui/AppIcon.vue";
 import AppPagination from "./ui/AppPagination.vue";
 import AppSegmentedFilter from "./ui/AppSegmentedFilter.vue";
+import MarketChoiceBadge from "./ui/MarketChoiceBadge.vue";
 import SortableTh from "./ui/SortableTh.vue";
 import StatKpiCard from "./ui/StatKpiCard.vue";
 
@@ -61,6 +63,13 @@ const realizedPnlAll = computed(() => {
         ? metricsStore.metrics.realizedPnlUsdc
         : last24hStore.totalsAll.netPnl;
 });
+
+const positionRows = computed(() =>
+    positionsStore.paginatedPositions.map((position) => ({
+        position,
+        choice: resolveMarketChoice(position),
+    }))
+);
 
 function handleSort(field: string): void {
     positionsStore.toggleSort(field as OpenPositionSortField);
@@ -250,21 +259,18 @@ onMounted(async () => {
           class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3.5 sm:gap-4"
         >
           <div
-            v-for="position in positionsStore.paginatedPositions"
+            v-for="{ position, choice } in positionRows"
             :key="position.id"
             class="bg-slate-50/70 dark:bg-white/[0.02] hover:bg-slate-100/60 dark:hover:bg-white/[0.04] border border-slate-200/90 dark:border-white/[0.07] rounded-2xl p-4 sm:p-5 space-y-3.5 sm:space-y-4 transition flex flex-col justify-between shadow-xs"
           >
             <!-- Top Row -->
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <AppBadge
-                  :variant="position.outcomeLabel.toLowerCase() === 'yes' ? 'success' : 'danger'"
+                <MarketChoiceBadge
+                  :item="position"
                   size="sm"
-                  :truncate="true"
-                  :title="position.outcomeLabel"
-                >
-                  {{ position.outcomeLabel }}
-                </AppBadge>
+                  max-width-class="max-w-[165px]"
+                />
                 <span class="text-xs text-slate-500 dark:text-slate-400 font-mono whitespace-nowrap">
                   {{ formatCurrency(position.avgEntryPrice, 3) }} ({{ (position.avgEntryPrice * 100).toFixed(0) }}%)
                 </span>
@@ -282,9 +288,18 @@ onMounted(async () => {
             </div>
 
             <!-- Question -->
-            <h4 class="text-sm font-semibold text-slate-900 dark:text-white line-clamp-2 leading-snug">
-              {{ position.marketQuestion }}
-            </h4>
+            <div class="space-y-1">
+              <h4 class="text-sm font-semibold text-slate-900 dark:text-white line-clamp-2 leading-snug">
+                {{ choice.displayTitle }}
+              </h4>
+              <p
+                v-if="choice.subtitle"
+                class="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1"
+                :title="choice.subtitle"
+              >
+                {{ choice.subtitle }}
+              </p>
+            </div>
 
             <!-- Barre de progression vers 1.00$ -->
             <div class="space-y-1">
@@ -369,7 +384,7 @@ onMounted(async () => {
               class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/60 text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider text-[11px]"
             >
               <th class="py-3 px-4 min-w-[240px]">Marché</th>
-              <th class="py-3 px-4 whitespace-nowrap">Issue</th>
+              <th class="py-3 px-4 whitespace-nowrap">Option choisie</th>
               <SortableTh
                 label="Échéance"
                 field="expiry"
@@ -405,34 +420,38 @@ onMounted(async () => {
 
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50 text-slate-700 dark:text-slate-200">
             <tr
-              v-for="position in positionsStore.paginatedPositions"
+              v-for="{ position, choice } in positionRows"
               :key="position.id"
               class="hover:bg-slate-50/80 dark:hover:bg-slate-800/25 transition"
             >
               <!-- Marché -->
-              <td class="py-3.5 px-4 max-w-[280px]">
+              <td class="py-3.5 px-4 max-w-[320px]">
                 <a
                   :href="getPolymarketUrl(position)"
                   target="_blank"
                   rel="noopener noreferrer"
-                  :title="position.marketQuestion"
-                  class="font-semibold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-1.5 max-w-full"
+                  :title="choice.tooltip"
+                  class="font-semibold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-start gap-1.5 max-w-full"
                 >
-                  <span class="truncate">{{ position.marketQuestion }}</span>
-                  <AppIcon name="arrow-up-right" :size="12" class="text-slate-400 shrink-0" />
+                  <span class="line-clamp-2 leading-snug">{{ choice.displayTitle }}</span>
+                  <AppIcon name="arrow-up-right" :size="12" class="text-slate-400 shrink-0 mt-0.5" />
                 </a>
+                <div
+                  v-if="choice.subtitle"
+                  class="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5"
+                  :title="choice.subtitle"
+                >
+                  {{ choice.subtitle }}
+                </div>
               </td>
 
-              <!-- Issue -->
+              <!-- Option choisie -->
               <td class="py-3.5 px-4 whitespace-nowrap">
-                <AppBadge
-                  :variant="position.outcomeLabel.toLowerCase() === 'yes' ? 'success' : 'danger'"
+                <MarketChoiceBadge
+                  :item="position"
                   size="xs"
-                  :truncate="true"
-                  :title="position.outcomeLabel"
-                >
-                  {{ position.outcomeLabel }}
-                </AppBadge>
+                  max-width-class="max-w-[200px]"
+                />
               </td>
 
               <!-- Échéance -->

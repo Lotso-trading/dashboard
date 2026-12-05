@@ -10,6 +10,7 @@ import {
     formatSignedCurrency,
     formatTimestampDateTime,
 } from "../utils/formatters.ts";
+import { resolveMarketChoice } from "../utils/market-choice.ts";
 import { getPolymarketUrl } from "../utils/polymarket-url.ts";
 import { buildTimeWindowOptions, TIME_WINDOW_META } from "../utils/time-window-ui.ts";
 import AppBadge from "./ui/AppBadge.vue";
@@ -17,6 +18,7 @@ import AppEmptyState from "./ui/AppEmptyState.vue";
 import AppIcon from "./ui/AppIcon.vue";
 import AppPagination from "./ui/AppPagination.vue";
 import AppSegmentedFilter from "./ui/AppSegmentedFilter.vue";
+import MarketChoiceBadge from "./ui/MarketChoiceBadge.vue";
 
 const props = withDefaults(
     defineProps<{
@@ -67,6 +69,13 @@ const statusOptions = computed(() => [
 onMounted(async () => {
     await store.loadPage();
 });
+
+const itemRows = computed(() =>
+    store.items.map((pos) => ({
+        pos,
+        choice: resolveMarketChoice(pos),
+    }))
+);
 </script>
 
 <template>
@@ -129,7 +138,7 @@ onMounted(async () => {
             class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider text-[11px]"
           >
             <th class="py-3 px-4 sm:px-6">Marché Résolu</th>
-            <th class="py-3 px-4 whitespace-nowrap">Issue</th>
+            <th class="py-3 px-4 whitespace-nowrap">Option choisie</th>
             <th class="py-3 px-4 whitespace-nowrap">Parts</th>
             <th class="py-3 px-4 whitespace-nowrap">Mise</th>
             <th class="py-3 px-4 whitespace-nowrap">Payout</th>
@@ -139,30 +148,40 @@ onMounted(async () => {
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-slate-800/40 text-slate-700 dark:text-slate-300 font-mono">
           <tr
-            v-for="pos in store.items"
+            v-for="{ pos, choice } in itemRows"
             :key="pos.id"
             class="hover:bg-slate-50/80 dark:hover:bg-slate-800/20 transition"
           >
-            <td class="py-3 px-4 sm:px-6 font-sans max-w-[300px]">
+            <td class="py-3 px-4 sm:px-6 font-sans max-w-[320px]">
               <a
                 :href="getPolymarketUrl(pos)"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="font-semibold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-1.5 max-w-full"
-                :title="pos.marketQuestion"
+                class="font-semibold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-start gap-1.5 max-w-full"
+                :title="choice.tooltip"
               >
-                <span class="truncate">{{ pos.marketQuestion }}</span>
-                <AppIcon name="arrow-up-right" :size="12" class="text-slate-400 shrink-0" />
+                <span class="line-clamp-2 leading-snug">{{ choice.displayTitle }}</span>
+                <AppIcon name="arrow-up-right" :size="12" class="text-slate-400 shrink-0 mt-0.5" />
               </a>
+              <span
+                v-if="choice.subtitle"
+                class="text-[11px] text-slate-500 dark:text-slate-400 font-sans block line-clamp-1 mt-0.5"
+                :title="choice.subtitle"
+              >
+                {{ choice.subtitle }}
+              </span>
               <span class="text-[11px] text-slate-400 font-sans block mt-0.5 whitespace-nowrap">
                 Clôturé le {{ formatTimestampDateTime(pos.closedAt || pos.updatedAt) }}
               </span>
             </td>
 
             <td class="py-3 px-4 font-sans whitespace-nowrap">
-              <AppBadge variant="info" size="xs" rounded="md" :truncate="true" :title="pos.outcomeLabel">
-                {{ pos.outcomeLabel }}
-              </AppBadge>
+              <MarketChoiceBadge
+                :item="pos"
+                size="xs"
+                rounded="md"
+                max-width-class="max-w-[200px]"
+              />
             </td>
 
             <td class="py-3 px-4 text-slate-900 dark:text-white whitespace-nowrap">

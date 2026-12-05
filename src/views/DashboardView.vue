@@ -20,6 +20,7 @@ import RiskSettingsPanel from "../components/RiskSettingsPanel.vue";
 import TargetsFollowTable from "../components/TargetsFollowTable.vue";
 import AppBadge from "../components/ui/AppBadge.vue";
 import AppIcon, { type IconName } from "../components/ui/AppIcon.vue";
+import MarketChoiceBadge from "../components/ui/MarketChoiceBadge.vue";
 import { useClosedJournalStore } from "../stores/use-closed-journal.store.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useLast24hSummaryStore } from "../stores/use-last-24h-summary.store.ts";
@@ -29,6 +30,7 @@ import { useSystemStore } from "../stores/use-system.store.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
 import { useTradesStore } from "../stores/use-trades.store.ts";
 import { formatCurrency } from "../utils/formatters.ts";
+import { resolveMarketChoice } from "../utils/market-choice.ts";
 import { getTimeWindowSinceMs } from "../utils/positions-summary.ts";
 import ClosedPositionsJournalView from "./ClosedPositionsJournalView.vue";
 import PeriodSummaryView from "./PeriodSummaryView.vue";
@@ -150,6 +152,13 @@ const totalClosedCount = computed(() => {
         positionsStore.closedPositions.length
     );
 });
+
+const priorityPositionRows = computed(() =>
+    positionsStore.openPositionsSortedByExpiry.slice(0, 4).map((position) => ({
+        position,
+        choice: resolveMarketChoice(position),
+    }))
+);
 
 const tabs = computed<
     Array<{
@@ -444,20 +453,18 @@ onBeforeUnmount(() => {
 
           <div class="space-y-3">
             <div
-              v-for="position in positionsStore.openPositionsSortedByExpiry.slice(0, 4)"
+              v-for="{ position, choice } in priorityPositionRows"
               :key="position.id"
               class="bg-slate-50/80 dark:bg-white/[0.02] border border-slate-200/80 dark:border-white/[0.06] rounded-xl p-3.5 space-y-2 transition"
             >
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
-                  <AppBadge
-                    :variant="position.outcomeLabel.toLowerCase() === 'yes' ? 'success' : 'danger'"
+                  <MarketChoiceBadge
+                    :item="position"
                     size="xs"
                     rounded="md"
-                    :truncate="true"
-                  >
-                    {{ position.outcomeLabel }}
-                  </AppBadge>
+                    max-width-class="max-w-[155px]"
+                  />
                   <span class="text-[11px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
                     {{ formatCurrency(position.avgEntryPrice) }}
                   </span>
@@ -468,8 +475,17 @@ onBeforeUnmount(() => {
                 </AppBadge>
               </div>
 
-              <div class="text-xs font-semibold text-slate-800 dark:text-slate-200 line-clamp-2">
-                {{ position.marketQuestion }}
+              <div class="space-y-0.5">
+                <div class="text-xs font-semibold text-slate-800 dark:text-slate-200 line-clamp-2">
+                  {{ choice.displayTitle }}
+                </div>
+                <div
+                  v-if="choice.subtitle"
+                  class="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1"
+                  :title="choice.subtitle"
+                >
+                  {{ choice.subtitle }}
+                </div>
               </div>
 
               <div

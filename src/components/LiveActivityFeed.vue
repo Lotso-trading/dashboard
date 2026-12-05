@@ -13,12 +13,14 @@ import {
     formatTimestampTime,
     truncateAddress,
 } from "../utils/formatters.ts";
+import { resolveMarketChoice } from "../utils/market-choice.ts";
 import { getPolymarketUrl } from "../utils/polymarket-url.ts";
 import AppBadge, { type BadgeVariant } from "./ui/AppBadge.vue";
 import AppEmptyState from "./ui/AppEmptyState.vue";
 import AppIcon from "./ui/AppIcon.vue";
 import AppPagination from "./ui/AppPagination.vue";
 import AppSegmentedFilter from "./ui/AppSegmentedFilter.vue";
+import MarketChoiceBadge from "./ui/MarketChoiceBadge.vue";
 import SortableTh from "./ui/SortableTh.vue";
 
 const props = withDefaults(
@@ -96,6 +98,13 @@ function getTypeBadge(
     }
     return { label: "Vente", variant: "danger", title: "Sortie ALL répliquée" };
 }
+
+const tradeRows = computed(() =>
+    tradesStore.trades.map((trade) => ({
+        trade,
+        choice: resolveMarketChoice(trade),
+    }))
+);
 
 function handleSearchInput(): void {
     if (searchTimer) clearTimeout(searchTimer);
@@ -262,7 +271,9 @@ onMounted(async () => {
             />
             <th class="py-3 px-4 whitespace-nowrap">Type</th>
             <th class="py-3 px-4 whitespace-nowrap">Baleine</th>
-            <th v-if="!props.compact" class="py-3 px-4 min-w-[200px]">Marché / Détail</th>
+            <th v-if="props.compact" class="py-3 px-4 min-w-[180px]">Marché & Choix</th>
+            <th v-if="!props.compact" class="py-3 px-4 min-w-[220px]">Marché / Détail</th>
+            <th v-if="!props.compact" class="py-3 px-4 whitespace-nowrap">Option choisie</th>
             <SortableTh
               v-if="!props.compact"
               label="Parts"
@@ -300,7 +311,7 @@ onMounted(async () => {
 
         <tbody class="divide-y divide-slate-100 dark:divide-slate-800/40 text-slate-700 dark:text-slate-300">
           <tr
-            v-for="trade in tradesStore.trades"
+            v-for="{ trade, choice } in tradeRows"
             :key="trade.id"
             class="hover:bg-slate-50/80 dark:hover:bg-slate-800/20 transition"
           >
@@ -328,25 +339,51 @@ onMounted(async () => {
               </span>
             </td>
 
-            <!-- Marché / Motif -->
-            <td v-if="!props.compact" class="py-3 px-4 max-w-[280px]">
-              <div class="flex items-center gap-1.5 min-w-0">
+            <!-- Marché & Choix (Mode Compact / Cockpit) -->
+            <td v-if="props.compact" class="py-3 px-4 max-w-[240px]">
+              <div class="flex flex-col gap-1 min-w-0">
                 <a
-                  v-if="trade.marketQuestion"
+                  v-if="trade.marketQuestion || choice.displayTitle"
                   :href="getPolymarketUrl(trade)"
                   target="_blank"
                   rel="noopener noreferrer"
-                  :title="trade.marketQuestion"
+                  :title="choice.tooltip"
                   class="font-medium text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 truncate"
                 >
-                  {{ trade.marketQuestion }}
+                  {{ choice.displayTitle }}
+                </a>
+                <MarketChoiceBadge
+                  :item="trade"
+                  size="xs"
+                  rounded="md"
+                  max-width-class="max-w-[140px]"
+                />
+              </div>
+            </td>
+
+            <!-- Marché / Motif -->
+            <td v-if="!props.compact" class="py-3 px-4 max-w-[300px]">
+              <div class="min-w-0">
+                <a
+                  v-if="trade.marketQuestion || choice.displayTitle"
+                  :href="getPolymarketUrl(trade)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :title="choice.tooltip"
+                  class="font-medium text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 line-clamp-2 leading-snug"
+                >
+                  {{ choice.displayTitle }}
                 </a>
                 <span v-else class="text-slate-400 font-mono truncate">
                   {{ truncateAddress(trade.conditionId, 8, 6) }}
                 </span>
-                <AppBadge v-if="trade.outcomeLabel" variant="neutral" size="xs" rounded="md" :truncate="true">
-                  {{ trade.outcomeLabel }}
-                </AppBadge>
+                <div
+                  v-if="choice.subtitle"
+                  class="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5"
+                  :title="choice.subtitle"
+                >
+                  {{ choice.subtitle }}
+                </div>
               </div>
               <div
                 v-if="trade.rejectionReason"
@@ -356,6 +393,16 @@ onMounted(async () => {
                 <AppIcon name="shield" :size="12" class="mt-0.5 shrink-0" />
                 <span class="line-clamp-1">{{ trade.rejectionReason }}</span>
               </div>
+            </td>
+
+            <!-- Option choisie -->
+            <td v-if="!props.compact" class="py-3 px-4 whitespace-nowrap">
+              <MarketChoiceBadge
+                :item="trade"
+                size="xs"
+                rounded="md"
+                max-width-class="max-w-[190px]"
+              />
             </td>
 
             <!-- Parts -->
@@ -401,7 +448,7 @@ onMounted(async () => {
           </tr>
 
           <tr v-if="tradesStore.isLoading && tradesStore.trades.length === 0">
-            <td :colspan="props.compact ? 5 : 9" class="py-10 text-center text-slate-400">
+            <td :colspan="props.compact ? 6 : 10" class="py-10 text-center text-slate-400">
               <span class="inline-flex items-center gap-2 text-xs">
                 <AppIcon name="refresh-cw" :size="14" class="animate-spin" />
                 Chargement du journal...
@@ -410,7 +457,7 @@ onMounted(async () => {
           </tr>
 
           <tr v-if="!tradesStore.isLoading && tradesStore.trades.length === 0">
-            <td :colspan="props.compact ? 5 : 9">
+            <td :colspan="props.compact ? 6 : 10">
               <AppEmptyState
                 icon="zap"
                 title="Aucune activité trouvée"
