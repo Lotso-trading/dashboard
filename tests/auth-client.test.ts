@@ -2,7 +2,19 @@
 import { assertEquals } from "jsr:@std/assert";
 import { createPinia, setActivePinia } from "pinia";
 import { api } from "../src/api/http-client.ts";
+import { buildDashboardWebSocketUrl } from "../src/api/websocket-client.ts";
 import { useAuthStore } from "../src/stores/use-auth.store.ts";
+
+Deno.test("buildDashboardWebSocketUrl - cible /ws en same-origin http/https", () => {
+    assertEquals(
+        buildDashboardWebSocketUrl({ protocol: "http:", host: "188.245.173.61:5173" }),
+        "ws://188.245.173.61:5173/ws"
+    );
+    assertEquals(
+        buildDashboardWebSocketUrl({ protocol: "https:", host: "copy.example.com" }),
+        "wss://copy.example.com/ws"
+    );
+});
 
 Deno.test("HttpClient & useAuthStore - gèrent session HttpOnly, login, logout et 401", async () => {
     setActivePinia(createPinia());

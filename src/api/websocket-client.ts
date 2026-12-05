@@ -7,6 +7,14 @@ interface WsServerMessage {
     data?: unknown;
 }
 
+export function buildDashboardWebSocketUrl(
+    loc: Pick<Location, "protocol" | "host"> = window.location
+): string {
+    const protocol = loc.protocol === "https:" ? "wss:" : "ws:";
+    const host = loc.host || "localhost:5173";
+    return `${protocol}//${host}/ws`;
+}
+
 class WebSocketClient {
     private socket: WebSocket | null = null;
     private handlers: Map<string, Set<WsEventHandler>> = new Map();
@@ -24,9 +32,7 @@ class WebSocketClient {
             return;
         }
 
-        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-        const host = window.location.hostname || "localhost";
-        const wsUrl = `${protocol}//${host}:3001`;
+        const wsUrl = buildDashboardWebSocketUrl();
 
         try {
             this.socket = new WebSocket(wsUrl);
