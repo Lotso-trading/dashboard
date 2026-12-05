@@ -202,27 +202,50 @@ export const useMetricsStore = defineStore("metrics", () => {
             isDashboardLoading.value = true;
         }
         try {
-            const { period, targetAddress, categories } = dashboardFilter.value;
-            const categoriesParam =
-                categories.length >= ALL_REJECTION_CATEGORIES.length
-                    ? undefined
-                    : categories.length === 0
-                      ? "NONE"
-                      : categories.join(",");
-
-            performanceDashboard.value = await api.getPerformanceDashboard({
-                period,
-                targetAddress,
-                categories: categoriesParam,
-                maxPoints: 200,
-                maxMarkers: 60,
-            });
+            performanceDashboard.value = await api.getPerformanceDashboard(
+                getActiveDashboardQueryParams()
+            );
         } catch (err: unknown) {
             console.warn("[MetricsStore] Erreur chargement cockpit agrégé:", err);
         } finally {
             if (!silent) {
                 isDashboardLoading.value = false;
             }
+        }
+    }
+
+    function getActiveDashboardQueryParams(): {
+        period: PerformanceWindow;
+        targetAddress: string;
+        categories?: string;
+        maxPoints: number;
+        maxMarkers: number;
+    } {
+        const { period, targetAddress, categories } = dashboardFilter.value;
+        const categoriesParam =
+            categories.length >= ALL_REJECTION_CATEGORIES.length
+                ? undefined
+                : categories.length === 0
+                  ? "NONE"
+                  : categories.join(",");
+        return {
+            period,
+            targetAddress,
+            ...(categoriesParam !== undefined ? { categories: categoriesParam } : {}),
+            maxPoints: 200,
+            maxMarkers: 60,
+        };
+    }
+
+    function handleMetricsUpdated(updated: GlobalMetrics): void {
+        if (updated && typeof updated.totalPortfolioValueUsdc === "number") {
+            metrics.value = updated;
+        }
+    }
+
+    function handlePerformanceDashboardUpdated(updated: PerformanceDashboardResponse): void {
+        if (updated && Array.isArray(updated.series)) {
+            performanceDashboard.value = updated;
         }
     }
 
@@ -337,6 +360,9 @@ export const useMetricsStore = defineStore("metrics", () => {
         isDashboardLoading,
         fetchMetrics,
         fetchPerformanceDashboard,
+        getActiveDashboardQueryParams,
+        handleMetricsUpdated,
+        handlePerformanceDashboardUpdated,
         scheduleDashboardRefresh,
         cancelScheduledRefresh,
         setDashboardPeriod,

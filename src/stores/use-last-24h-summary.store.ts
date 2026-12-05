@@ -232,6 +232,35 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
         }
     }
 
+    function handleClosedSummariesUpdated(payload: {
+        totals24h: ClosedPositionsTotals;
+        totalsToday: ClosedPositionsTotals;
+        totalsAll: ClosedPositionsTotals;
+    }): void {
+        if (payload?.totals24h) totals24h.value = payload.totals24h;
+        if (payload?.totalsToday) totalsToday.value = payload.totalsToday;
+        if (payload?.totalsAll) totalsAll.value = payload.totalsAll;
+        if (filterStatus.value === "ALL") {
+            currentTotals.value = getTotalsForWindow(timeWindow.value);
+        }
+    }
+
+    function handlePositionRedeemed(payload: {
+        conditionId?: string;
+        positionId?: string;
+        txHash?: string;
+        position?: OpenPosition;
+    }): void {
+        for (const item of items.value) {
+            if (
+                (payload.positionId && item.id === payload.positionId) ||
+                (payload.conditionId && item.conditionId === payload.conditionId)
+            ) {
+                item.settleTxHash = payload.txHash ?? payload.position?.settleTxHash;
+            }
+        }
+    }
+
     return {
         items,
         total,
@@ -259,5 +288,7 @@ export const useLast24hSummaryStore = defineStore("last24hSummary", () => {
         setFilterStatus,
         resetFilters,
         handlePositionClosed,
+        handleClosedSummariesUpdated,
+        handlePositionRedeemed,
     };
 });

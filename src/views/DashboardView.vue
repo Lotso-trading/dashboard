@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import type {
+    ClosedPositionsTotals,
     ExecutedTrade,
     OpenPosition,
+    PerformanceDashboardResponse,
     RiskConfig,
     ServiceVersions,
     TargetTrader,
 } from "@lotso-trading/shared";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import type { GlobalMetrics } from "../api/http-client.ts";
 import { wsClient } from "../api/websocket-client.ts";
 import FinancialSynthesisView from "../components/FinancialSynthesisView.vue";
 import LiveActivityFeed from "../components/LiveActivityFeed.vue";
@@ -17,6 +20,7 @@ import RiskSettingsPanel from "../components/RiskSettingsPanel.vue";
 import TargetsFollowTable from "../components/TargetsFollowTable.vue";
 import AppBadge from "../components/ui/AppBadge.vue";
 import AppIcon, { type IconName } from "../components/ui/AppIcon.vue";
+import { useClosedJournalStore } from "../stores/use-closed-journal.store.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useLast24hSummaryStore } from "../stores/use-last-24h-summary.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
@@ -25,6 +29,7 @@ import { useSystemStore } from "../stores/use-system.store.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
 import { useTradesStore } from "../stores/use-trades.store.ts";
 import { formatCurrency } from "../utils/formatters.ts";
+import { getTimeWindowSinceMs } from "../utils/positions-summary.ts";
 import ClosedPositionsJournalView from "./ClosedPositionsJournalView.vue";
 import PeriodSummaryView from "./PeriodSummaryView.vue";
 
@@ -122,7 +127,21 @@ const positionsStore = usePositionsStore();
 const tradesStore = useTradesStore();
 const configStore = useConfigStore();
 const last24hStore = useLast24hSummaryStore();
+const closedJournalStore = useClosedJournalStore();
 const systemStore = useSystemStore();
+const wsUnsubscribers: Array<() => void> = [];
+
+function syncWsSubscription(): void {
+    const overviewActive = currentTab.value === "OVERVIEW";
+    wsClient.subscribe({
+        overviewActive,
+        ...(overviewActive
+            ? { performanceDashboard: metricsStore.getActiveDashboardQueryParams() }
+            : {}),
+        since24h: getTimeWindowSinceMs("24H"),
+        sinceToday: getTimeWindowSinceMs("TODAY"),
+    });
+}
 
 const totalClosedCount = computed(() => {
     return (
@@ -190,6 +209,124 @@ onMounted(async () => {
     syncTabFromHash(false);
     window.addEventListener("hashchange", onHashChange);
 
+    let hasInitialized = false;
+
+    wsUnsubscribers.push(
+        wsClient.on("system:versions", (data) => {
+            systemStore.handleVersionsUpdated(data as ServiceVersions);
+        }),
+        wsClient.on("trade:created", (trade) => {
+            tradesStore.handleTradeCreated(trade as ExecutedTrade);
+        }),
+        wsClient.on("position:updated", (pos) => {
+            positionsStore.handlePositionUpdated(pos as OpenPosition);
+        }),
+        wsClient.on("position:closed", (data) => {
+            const closed = data as {
+                conditionId?: string;
+                positionId?: string;
+                position?: OpenPosition;
+            };
+            if (closed?.conditionId) {
+                positionsStore.handlePositionClosed(
+                    closed.conditionId,
+                    closed.position,
+                    closed.positionId
+                );
+                if (closed.position) {
+                    last24hStore.handlePositionClosed(closed.position);
+                    closedJournalStore.handlePositionClosed(closed.position);
+                }
+            }
+        }),
+        wsClient.on("positions:closed-updated", (data) => {
+            positionsStore.handleClosedPositionsUpdated(data as OpenPosition[]);
+        }),
+        wsClient.on("closed-summaries:updated", (data) => {
+            last24hStore.handleClosedSummariesUpdated(
+                data as {
+                    totals24h: ClosedPositionsTotals;
+                    totalsToday: ClosedPositionsTotals;
+                    totalsAll: ClosedPositionsTotals;
+                }
+            );
+        }),
+        wsClient.on("position:redeemed", (data) => {
+            const redeemed = data as {
+                conditionId?: string;
+                positionId?: string;
+                txHash?: string;
+                position?: OpenPosition;
+            };
+            positionsStore.handlePositionRedeemed(redeemed);
+            last24hStore.handlePositionRedeemed(redeemed);
+            closedJournalStore.handlePositionRedeemed(redeemed);
+        }),
+        wsClient.on("target:created", (target) => {
+            targetsStore.handleTargetCreated(target as TargetTrader);
+        }),
+        wsClient.on("target:updated", (target) => {
+            targetsStore.handleTargetUpdated(target as TargetTrader);
+        }),
+        wsClient.on("target:deleted", (data) => {
+            const deleted = data as { id?: string };
+            if (deleted?.id) {
+                targetsStore.handleTargetDeleted(deleted.id);
+            }
+        }),
+        wsClient.on("targets:updated-list", (data) => {
+            targetsStore.handleTargetsListUpdated(data as TargetTrader[]);
+        }),
+        wsClient.on("config:updated", (config) => {
+            configStore.handleConfigUpdated(config as RiskConfig);
+        }),
+        wsClient.on("positions:cleared", () => {
+            positionsStore.clearOpenPositions();
+        }),
+        wsClient.on("metrics:updated", (data) => {
+            metricsStore.handleMetricsUpdated(data as GlobalMetrics);
+        }),
+        wsClient.on("performance-dashboard:updated", (data) => {
+            metricsStore.handlePerformanceDashboardUpdated(data as PerformanceDashboardResponse);
+        }),
+        wsClient.on("simulation:reset", () => {
+            positionsStore.clearOpenPositions();
+            metricsStore.performanceDashboard = null;
+            void tradesStore.loadPage(1);
+            if (currentTab.value === "OVERVIEW") {
+                void metricsStore.fetchPerformanceDashboard(true);
+            }
+        }),
+        wsClient.on("connected", () => {
+            syncWsSubscription();
+            if (!hasInitialized) return;
+            // Resynchronisation après reconnexion WS (via WebSocket RPC)
+            const resyncTasks: Promise<unknown>[] = [
+                systemStore.fetchVersions(),
+                metricsStore.fetchMetrics(),
+                positionsStore.fetchPositions(),
+                targetsStore.fetchTargets(),
+                configStore.fetchConfig(),
+            ];
+            if (currentTab.value === "OVERVIEW") {
+                resyncTasks.push(metricsStore.fetchPerformanceDashboard(true));
+            }
+            void Promise.all(resyncTasks);
+        })
+    );
+
+    watch(
+        [currentTab, () => metricsStore.dashboardFilter],
+        () => {
+            syncWsSubscription();
+        },
+        { deep: true }
+    );
+
+    // Ouverture prioritaire du WebSocket avant le chargement initial pour tout multiplexer sur le flux WS
+    await wsClient.connectAndWait(2000);
+    syncWsSubscription();
+
     const initialFetches: Promise<unknown>[] = [
         systemStore.fetchVersions(),
         metricsStore.fetchMetrics(),
@@ -205,116 +342,14 @@ onMounted(async () => {
     }
 
     await Promise.all(initialFetches);
-
-    wsClient.connect();
-
-    wsClient.on("system:versions", (data) => {
-        systemStore.handleVersionsUpdated(data as ServiceVersions);
-    });
-
-    wsClient.on("trade:created", (trade) => {
-        tradesStore.handleTradeCreated(trade as ExecutedTrade);
-        metricsStore.fetchMetrics();
-        positionsStore.fetchPositions();
-        if (currentTab.value === "OVERVIEW") {
-            metricsStore.scheduleDashboardRefresh();
-        }
-    });
-
-    wsClient.on("whale-trade:created", () => {
-        metricsStore.fetchMetrics();
-        if (currentTab.value === "OVERVIEW") {
-            metricsStore.scheduleDashboardRefresh();
-        }
-    });
-
-    wsClient.on("position:updated", (pos) => {
-        positionsStore.handlePositionUpdated(pos as OpenPosition);
-        metricsStore.fetchMetrics();
-        if (currentTab.value === "OVERVIEW") {
-            metricsStore.scheduleDashboardRefresh();
-        }
-    });
-
-    wsClient.on("position:closed", (data) => {
-        const closed = data as { conditionId?: string; positionId?: string };
-        if (closed?.conditionId) {
-            positionsStore.handlePositionClosed(closed.conditionId, undefined, closed.positionId);
-            positionsStore.fetchClosedPositions();
-            targetsStore.fetchTargets();
-            last24hStore.loadInitial();
-            metricsStore.fetchMetrics();
-            if (currentTab.value === "OVERVIEW") {
-                metricsStore.scheduleDashboardRefresh();
-            }
-        }
-    });
-
-    wsClient.on("position:redeemed", () => {
-        last24hStore.loadPage();
-    });
-
-    wsClient.on("target:created", () => {
-        targetsStore.fetchTargets();
-        metricsStore.fetchMetrics();
-        if (currentTab.value === "OVERVIEW") {
-            metricsStore.scheduleDashboardRefresh();
-        }
-    });
-
-    wsClient.on("target:updated", (target) => {
-        targetsStore.handleTargetUpdated(target as TargetTrader);
-    });
-
-    wsClient.on("target:deleted", () => {
-        targetsStore.fetchTargets();
-        metricsStore.fetchMetrics();
-        if (currentTab.value === "OVERVIEW") {
-            metricsStore.scheduleDashboardRefresh();
-        }
-    });
-
-    wsClient.on("config:updated", (config) => {
-        configStore.handleConfigUpdated(config as RiskConfig);
-    });
-
-    wsClient.on("positions:cleared", () => {
-        positionsStore.fetchPositions();
-        metricsStore.fetchMetrics();
-        if (currentTab.value === "OVERVIEW") {
-            metricsStore.scheduleDashboardRefresh();
-        }
-    });
-
-    wsClient.on("metrics:updated", () => {
-        metricsStore.fetchMetrics();
-        if (currentTab.value === "OVERVIEW") {
-            metricsStore.scheduleDashboardRefresh();
-        }
-    });
-
-    wsClient.on("simulation:reset", () => {
-        metricsStore.fetchMetrics();
-        positionsStore.fetchPositions();
-        last24hStore.loadClosedSummaries();
-        tradesStore.loadPage(1);
-        metricsStore.performanceDashboard = null;
-        if (currentTab.value === "OVERVIEW") {
-            metricsStore.scheduleDashboardRefresh(250);
-        }
-    });
-
-    wsClient.on("connected", () => {
-        systemStore.fetchVersions();
-        metricsStore.fetchMetrics();
-        positionsStore.fetchPositions();
-        if (currentTab.value === "OVERVIEW") {
-            metricsStore.scheduleDashboardRefresh(250);
-        }
-    });
+    hasInitialized = true;
 });
 
 onBeforeUnmount(() => {
+    for (const unsubscribe of wsUnsubscribers) {
+        unsubscribe();
+    }
+    wsUnsubscribers.length = 0;
     metricsStore.cancelScheduledRefresh();
     if (typeof window !== "undefined") {
         window.removeEventListener("hashchange", onHashChange);

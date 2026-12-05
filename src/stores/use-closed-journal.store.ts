@@ -130,6 +130,22 @@ export const useClosedJournalStore = defineStore("closedJournal", () => {
         }
     }
 
+    function handlePositionRedeemed(payload: {
+        conditionId?: string;
+        positionId?: string;
+        txHash?: string;
+        position?: OpenPosition;
+    }): void {
+        for (const item of items.value) {
+            if (
+                (payload.positionId && item.id === payload.positionId) ||
+                (payload.conditionId && item.conditionId === payload.conditionId)
+            ) {
+                item.settleTxHash = payload.txHash ?? payload.position?.settleTxHash;
+            }
+        }
+    }
+
     return {
         items,
         total,
@@ -148,5 +164,6 @@ export const useClosedJournalStore = defineStore("closedJournal", () => {
         setFilterStatus,
         resetFilters,
         handlePositionClosed,
+        handlePositionRedeemed,
     };
 });

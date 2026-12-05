@@ -156,6 +156,24 @@ export const useTargetsStore = defineStore("targets", () => {
         }
     }
 
+    function handleTargetCreated(created: TargetTrader): void {
+        if (!created?.id) return;
+        if (!targets.value.some((t) => t.id === created.id)) {
+            targets.value.unshift(created);
+        }
+    }
+
+    function handleTargetDeleted(id: string): void {
+        if (!id) return;
+        targets.value = targets.value.filter((t) => t.id !== id);
+    }
+
+    function handleTargetsListUpdated(nextTargets: TargetTrader[]): void {
+        if (Array.isArray(nextTargets)) {
+            targets.value = nextTargets;
+        }
+    }
+
     return {
         targets,
         isLoading,
@@ -182,5 +200,8 @@ export const useTargetsStore = defineStore("targets", () => {
         updateTarget,
         removeTarget,
         handleTargetUpdated,
+        handleTargetCreated,
+        handleTargetDeleted,
+        handleTargetsListUpdated,
     };
 });

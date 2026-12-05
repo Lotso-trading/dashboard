@@ -2,7 +2,7 @@
 import { assertEquals } from "jsr:@std/assert";
 import { createPinia, setActivePinia } from "pinia";
 import { api } from "../src/api/http-client.ts";
-import { buildDashboardWebSocketUrl } from "../src/api/websocket-client.ts";
+import { buildDashboardWebSocketUrl, wsClient } from "../src/api/websocket-client.ts";
 import { useAuthStore } from "../src/stores/use-auth.store.ts";
 
 Deno.test("buildDashboardWebSocketUrl - cible /ws en same-origin http/https", () => {
@@ -14,6 +14,117 @@ Deno.test("buildDashboardWebSocketUrl - cible /ws en same-origin http/https", ()
         buildDashboardWebSocketUrl({ protocol: "https:", host: "copy.example.com" }),
         "wss://copy.example.com/ws"
     );
+});
+
+Deno.test("HttpClient - exécute les requêtes via WebSocket RPC quand wsClient est ouvert (0 fetch HTTP)", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalLocation = (globalThis as unknown as { location?: unknown }).location;
+    const originalWebSocket = globalThis.WebSocket;
+    let httpCalls = 0;
+
+    class MockBrowserWebSocket {
+        static readonly CONNECTING = 0;
+        static readonly OPEN = 1;
+        static readonly CLOSING = 2;
+        static readonly CLOSED = 3;
+
+        readyState = MockBrowserWebSocket.CONNECTING;
+        onopen: (() => void) | null = null;
+        onmessage: ((evt: { data: string }) => void) | null = null;
+        onclose: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        sentFrames: string[] = [];
+
+        constructor(public readonly url: string) {
+            setTimeout(() => {
+                this.readyState = MockBrowserWebSocket.OPEN;
+                this.onopen?.();
+            }, 0);
+        }
+
+        send(raw: string): void {
+            this.sentFrames.push(raw);
+            const frame = JSON.parse(raw) as {
+                event?: string;
+                requestId?: string;
+                action?: string;
+            };
+            if (frame.event === "ws:request" && frame.requestId) {
+                if (frame.action === "metrics:get") {
+                    queueMicrotask(() => {
+                        this.onmessage?.({
+                            data: JSON.stringify({
+                                event: "ws:response",
+                                requestId: frame.requestId,
+                                ok: true,
+                                data: {
+                                    totalTradedVolumeUsdc: 250,
+                                    totalCopiedTrades: 3,
+                                    totalRejectedTrades: 0,
+                                    activePositionsCount: 1,
+                                    totalInvestedUsdc: 50,
+                                    currentPositionsValueUsdc: 60,
+                                    unrealizedPnlUsdc: 10,
+                                    activeTargetsCount: 2,
+                                },
+                            }),
+                        });
+                    });
+                } else if (frame.action === "targets:delete") {
+                    queueMicrotask(() => {
+                        this.onmessage?.({
+                            data: JSON.stringify({
+                                event: "ws:response",
+                                requestId: frame.requestId,
+                                ok: false,
+                                error: { code: "BAD_REQUEST", message: "ID cible invalide" },
+                            }),
+                        });
+                    });
+                }
+            }
+        }
+
+        close(): void {
+            this.readyState = MockBrowserWebSocket.CLOSED;
+            this.onclose?.();
+        }
+    }
+
+    try {
+        (globalThis as unknown as { location: { protocol: string; host: string } }).location = {
+            protocol: "http:",
+            host: "188.245.173.61:5173",
+        };
+        (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockBrowserWebSocket;
+        globalThis.fetch = (() => {
+            httpCalls++;
+            return Promise.reject(new Error("Ne doit pas appeler fetch HTTP quand WS est ouvert"));
+        }) as typeof fetch;
+
+        const connected = await wsClient.connectAndWait(1000);
+        assertEquals(connected, true);
+
+        const metrics = await api.getMetrics();
+        assertEquals(metrics.totalTradedVolumeUsdc, 250);
+        assertEquals(httpCalls, 0);
+
+        let errMsg = "";
+        try {
+            await api.deleteTarget("bad-id");
+        } catch (err: unknown) {
+            errMsg = err instanceof Error ? err.message : String(err);
+        }
+        assertEquals(errMsg, "ID cible invalide");
+        assertEquals(httpCalls, 0);
+    } finally {
+        wsClient.disconnect();
+        globalThis.fetch = originalFetch;
+        (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
+        if (originalLocation !== undefined) {
+            (globalThis as unknown as { location: unknown }).location = originalLocation;
+        }
+    }
 });
 
 Deno.test("HttpClient & useAuthStore - gèrent session HttpOnly, login, logout et 401", async () => {

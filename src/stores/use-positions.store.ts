@@ -247,6 +247,42 @@ export const usePositionsStore = defineStore("positions", () => {
         lastRefreshedAt.value = Date.now();
     }
 
+    function handleClosedPositionsUpdated(nextClosed: OpenPosition[]): void {
+        if (Array.isArray(nextClosed)) {
+            closedPositions.value = nextClosed;
+        }
+    }
+
+    function handlePositionRedeemed(payload: {
+        conditionId?: string;
+        positionId?: string;
+        txHash?: string;
+        position?: OpenPosition;
+    }): void {
+        if (payload.position) {
+            const idx = closedPositions.value.findIndex((p) => p.id === payload.position?.id);
+            if (idx !== -1) {
+                closedPositions.value[idx] = payload.position;
+            }
+            return;
+        }
+        if (payload.txHash) {
+            for (const pos of closedPositions.value) {
+                if (
+                    (payload.positionId && pos.id === payload.positionId) ||
+                    (payload.conditionId && pos.conditionId === payload.conditionId)
+                ) {
+                    pos.settleTxHash = payload.txHash;
+                }
+            }
+        }
+    }
+
+    function clearOpenPositions(): void {
+        positions.value = [];
+        lastRefreshedAt.value = Date.now();
+    }
+
     return {
         positions,
         closedPositions,
@@ -287,5 +323,8 @@ export const usePositionsStore = defineStore("positions", () => {
         requestBotSyncAndRefresh,
         handlePositionUpdated,
         handlePositionClosed,
+        handleClosedPositionsUpdated,
+        handlePositionRedeemed,
+        clearOpenPositions,
     };
 });
