@@ -11,9 +11,11 @@ class WebSocketClient {
     private socket: WebSocket | null = null;
     private handlers: Map<string, Set<WsEventHandler>> = new Map();
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    private shouldReconnect = true;
     public readonly isConnected = ref(false);
 
     connect(): void {
+        this.shouldReconnect = true;
         if (
             this.socket &&
             (this.socket.readyState === WebSocket.OPEN ||
@@ -85,8 +87,25 @@ class WebSocketClient {
         }
     }
 
+    disconnect(): void {
+        this.shouldReconnect = false;
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+        if (this.socket) {
+            try {
+                this.socket.close();
+            } catch (_err: unknown) {
+                // Ignoré
+            }
+            this.socket = null;
+        }
+        this.isConnected.value = false;
+    }
+
     private scheduleReconnect(): void {
-        if (this.reconnectTimer) return;
+        if (!this.shouldReconnect || this.reconnectTimer) return;
         this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
             this.connect();

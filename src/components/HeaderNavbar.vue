@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { usePortfolioMetrics } from "../composables/use-portfolio-metrics.ts";
+import { useAuthStore } from "../stores/use-auth.store.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { formatCurrency, formatSignedCurrency } from "../utils/formatters.ts";
 import ThemeToggle from "./ThemeToggle.vue";
 import AppBadge from "./ui/AppBadge.vue";
 import AppContainer from "./ui/AppContainer.vue";
+import AppIcon from "./ui/AppIcon.vue";
 
 interface TelemetryItem {
     key: string;
@@ -16,6 +18,7 @@ interface TelemetryItem {
     title?: string;
 }
 
+const authStore = useAuthStore();
 const configStore = useConfigStore();
 const metricsStore = useMetricsStore();
 const {
@@ -142,9 +145,19 @@ const telemetryItems = computed<TelemetryItem[]>(() => {
           </template>
         </div>
 
-        <!-- Thème Toggle -->
+        <!-- Thème Toggle & Déconnexion -->
         <div class="flex items-center gap-2 shrink-0">
           <ThemeToggle />
+          <button
+            v-if="authStore.isAuthenticated"
+            type="button"
+            @click="authStore.logout()"
+            title="Se déconnecter"
+            class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 hover:bg-slate-100 dark:bg-slate-900/60 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <AppIcon name="log-out" :size="14" />
+            <span class="hidden sm:inline">Déconnexion</span>
+          </button>
         </div>
       </div>
 

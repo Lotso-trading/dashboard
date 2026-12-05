@@ -93,24 +93,85 @@ export interface PerformancePoint {
     whaleCumulativeUsdc: number;
 }
 
+export interface AuthSessionResponse {
+    authenticated: boolean;
+    role?: "dashboard";
+    expiresAt?: number;
+}
+
+export interface AuthLoginResponse {
+    authenticated: true;
+    role: "dashboard";
+    tokenType: "Bearer";
+    accessToken: string;
+    expiresAt: number;
+}
+
 class HttpClient {
     private baseUrl = "/api";
+    private bearerToken: string | null = null;
+    private unauthorizedHandler: (() => void) | null = null;
+
+    setBearerToken(token: string | null): void {
+        this.bearerToken = token?.trim() || null;
+    }
+
+    setOnUnauthorized(handler: (() => void) | null): void {
+        this.unauthorizedHandler = handler;
+    }
 
     private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
         const url = `${this.baseUrl}${path}`;
-        const headers = {
+        const headers: Record<string, string> = {
             "Content-Type": "application/json",
-            ...(options.headers || {}),
+            ...(this.bearerToken ? { Authorization: `Bearer ${this.bearerToken}` } : {}),
+            ...((options.headers as Record<string, string> | undefined) || {}),
         };
 
-        const res = await fetch(url, { ...options, headers });
-        const json = (await res.json()) as ApiResponse<T>;
+        const res = await fetch(url, {
+            ...options,
+            headers,
+            credentials: options.credentials ?? "include",
+        });
 
-        if (!json.success) {
-            throw new Error(json.error.message || "Erreur réseau inconnue");
+        let json: ApiResponse<T> | null = null;
+        try {
+            json = (await res.json()) as ApiResponse<T>;
+        } catch {
+            json = null;
+        }
+
+        if (res.status === 401 && path !== "/auth/login" && path !== "/auth/session") {
+            this.unauthorizedHandler?.();
+        }
+
+        if (!res.ok || !json?.success) {
+            const errorMessage =
+                json && !json.success && json.error?.message
+                    ? json.error.message
+                    : `Erreur HTTP ${res.status}`;
+            throw new Error(errorMessage);
         }
 
         return json.data;
+    }
+
+    // --- Authentification ---
+    async getAuthSession(): Promise<AuthSessionResponse> {
+        return await this.request<AuthSessionResponse>("/auth/session");
+    }
+
+    async login(password: string): Promise<AuthLoginResponse> {
+        return await this.request<AuthLoginResponse>("/auth/login", {
+            method: "POST",
+            body: JSON.stringify({ password }),
+        });
+    }
+
+    async logout(): Promise<{ authenticated: false }> {
+        return await this.request<{ authenticated: false }>("/auth/logout", {
+            method: "POST",
+        });
     }
 
     // --- Système & Versions ---
