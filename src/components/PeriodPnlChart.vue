@@ -112,7 +112,7 @@ function isColumnActive(periodKey: string): boolean {
       </div>
 
       <!-- Zone défilable uniquement sur très petit écran avec beaucoup de barres -->
-      <div class="flex-1 min-w-0 overflow-x-auto pb-1">
+      <div class="flex-1 min-w-0 pb-1">
         <div
           :class="[
             'flex flex-col',
