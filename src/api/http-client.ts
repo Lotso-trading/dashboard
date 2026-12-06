@@ -1,15 +1,32 @@
 import type {
     AddTargetInput,
     ApiResponse,
-    ClosedPositionsQuery,
+    ClosedPositionsTotals,
     ExecutedTrade,
     OpenPosition,
+    PerformanceDashboardQuery,
+    PerformanceDashboardResponse,
+    PeriodSummaryQueryParsed,
+    PeriodSummaryResponse,
+    RejectionCategory,
     RiskConfig,
+    ServiceVersions,
+    SyncRequestResponse,
     TargetTrader,
+    TradesQuery,
     UpdateRiskConfigInput,
     UpdateTargetInput,
+    WhaleTradeBotAction,
+    WhaleTradeResolutionStatus,
 } from "@lotso-trading/shared";
-import type { ClosedPositionsTotals } from "../utils/positions-summary.ts";
+import { WsTransportUnavailableError, wsClient } from "./websocket-client.ts";
+
+export interface ClosedPositionsRequestParams {
+    page?: number;
+    limit?: number;
+    status?: "ALL" | "WIN" | "LOSS" | "CANCELLED";
+    since?: number;
+}
 
 export interface GlobalMetrics {
     totalTradedVolumeUsdc: number;
@@ -22,82 +39,230 @@ export interface GlobalMetrics {
     currentPositionsValueUsdc: number;
     unrealizedPnlUsdc: number;
     realizedPnlUsdc?: number;
+    dailyRealizedPnlUsdc?: number;
+    peakRealizedPnlUsdc?: number;
     totalSettledPayoutUsdc?: number;
     availableCashUsdc?: number;
     totalPortfolioValueUsdc?: number;
     activeTargetsCount: number;
 }
 
+export type PerformanceEventKind =
+    | "BASELINE"
+    | "REPLICATED"
+    | "BOT_CLOSE"
+    | "REJECTED"
+    | "WHALE_ONLY"
+    | "REJECTION_OUTCOME"
+    | "LIVE_VALUATION";
+
 export interface PerformancePoint {
     timestamp: number;
+    eventKind?: PerformanceEventKind;
     tradeId?: string;
+    detectedTradeId?: string;
     side?: "BUY" | "SELL";
     shares?: number;
     price?: number;
     costUsdc?: number;
     targetAddress?: string;
     targetAlias?: string;
+    marketQuestion?: string;
+    outcomeLabel?: string;
+    tradeStatus?: string;
+    botAction?: WhaleTradeBotAction;
+    rejectionReason?: string;
+    rejectionCategory?: RejectionCategory;
+    whaleShares?: number;
+    whaleSizeUsdc?: number;
+    intendedOrderUsdc?: number;
+    intendedShares?: number;
+    resolutionStatus?: WhaleTradeResolutionStatus;
+    potentialPnlUsdc?: number;
+    potentialPnlDeltaUsdc?: number;
+    isUnrealizedPotential?: boolean;
+    whaleTradePnlUsdc?: number;
+    whalePnlDeltaUsdc?: number;
+    whaleInvestedDeltaUsdc?: number;
+    botPnlDeltaUsdc?: number;
+    botInvestedDeltaUsdc?: number;
+    whaleCumulativePnlUsdc?: number;
+    whaleCumulativeInvestedUsdc?: number;
+    botCumulativeInvestedUsdc?: number;
     myCumulativePnlUsdc: number;
     portfolioValueUsdc: number;
     whaleCumulativeUsdc: number;
 }
 
+export interface AuthSessionResponse {
+    authenticated: boolean;
+    role?: "dashboard";
+    expiresAt?: number;
+}
+
+export interface AuthLoginResponse {
+    authenticated: true;
+    role: "dashboard";
+    tokenType: "Bearer";
+    accessToken: string;
+    expiresAt: number;
+}
+
 class HttpClient {
     private baseUrl = "/api";
+    private bearerToken: string | null = null;
+    private unauthorizedHandler: (() => void) | null = null;
+
+    setBearerToken(token: string | null): void {
+        this.bearerToken = token?.trim() || null;
+    }
+
+    setOnUnauthorized(handler: (() => void) | null): void {
+        this.unauthorizedHandler = handler;
+    }
 
     private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
         const url = `${this.baseUrl}${path}`;
-        const headers = {
+        const headers: Record<string, string> = {
             "Content-Type": "application/json",
-            ...(options.headers || {}),
+            ...(this.bearerToken ? { Authorization: `Bearer ${this.bearerToken}` } : {}),
+            ...((options.headers as Record<string, string> | undefined) || {}),
         };
 
-        const res = await fetch(url, { ...options, headers });
-        const json = (await res.json()) as ApiResponse<T>;
+        const res = await fetch(url, {
+            ...options,
+            headers,
+            credentials: options.credentials ?? "include",
+        });
 
-        if (!json.success) {
-            throw new Error(json.error.message || "Erreur réseau inconnue");
+        let json: ApiResponse<T> | null = null;
+        try {
+            json = (await res.json()) as ApiResponse<T>;
+        } catch {
+            json = null;
+        }
+
+        if (res.status === 401 && path !== "/auth/login" && path !== "/auth/session") {
+            this.unauthorizedHandler?.();
+        }
+
+        if (!res.ok || !json?.success) {
+            const errorMessage =
+                json && !json.success && json.error?.message
+                    ? json.error.message
+                    : `Erreur HTTP ${res.status}`;
+            throw new Error(errorMessage);
         }
 
         return json.data;
     }
 
+    /**
+     * Privilégie la connexion WebSocket persistante pour éviter les aller-retours HTTP.
+     * Retombe sur HTTP uniquement si la socket est absente/déconnectée (ex: auth initiale ou tests unitaires).
+     */
+    private async transportRequest<T>(
+        wsAction: string,
+        wsData: unknown,
+        httpFallback: () => Promise<T>
+    ): Promise<T> {
+        const canUseWs =
+            wsClient.isOpen() || (wsClient.isConnecting() && (await wsClient.waitUntilReady(1500)));
+
+        if (canUseWs) {
+            try {
+                return await wsClient.request<T>(wsAction, wsData);
+            } catch (err: unknown) {
+                if (!(err instanceof WsTransportUnavailableError)) {
+                    throw err;
+                }
+            }
+        }
+
+        return await httpFallback();
+    }
+
+    // --- Authentification (HTTP requis pour cookies HttpOnly) ---
+    async getAuthSession(): Promise<AuthSessionResponse> {
+        return await this.request<AuthSessionResponse>("/auth/session");
+    }
+
+    async login(password: string): Promise<AuthLoginResponse> {
+        return await this.request<AuthLoginResponse>("/auth/login", {
+            method: "POST",
+            body: JSON.stringify({ password }),
+        });
+    }
+
+    async logout(): Promise<{ authenticated: false }> {
+        return await this.request<{ authenticated: false }>("/auth/logout", {
+            method: "POST",
+        });
+    }
+
+    // --- Système & Versions ---
+    async getSystemVersions(): Promise<ServiceVersions> {
+        return await this.transportRequest("system:versions", undefined, () =>
+            this.request<ServiceVersions>("/system/versions")
+        );
+    }
+
     // --- Cibles (Targets / Baleines) ---
     async getTargets(): Promise<TargetTrader[]> {
-        return await this.request<TargetTrader[]>("/targets");
+        return await this.transportRequest("targets:list", undefined, () =>
+            this.request<TargetTrader[]>("/targets")
+        );
     }
 
     async createTarget(dto: AddTargetInput): Promise<TargetTrader> {
-        return (await this.request<TargetTrader[]>("/targets", {
-            method: "POST",
-            body: JSON.stringify(dto),
-        })) as unknown as TargetTrader;
+        return await this.transportRequest("targets:create", dto, () =>
+            this.request<TargetTrader>("/targets", {
+                method: "POST",
+                body: JSON.stringify(dto),
+            })
+        );
     }
 
     async updateTarget(id: string, dto: UpdateTargetInput): Promise<TargetTrader> {
-        return await this.request<TargetTrader>(`/targets/${id}`, {
-            method: "PATCH",
-            body: JSON.stringify(dto),
-        });
+        return await this.transportRequest("targets:update", { id, ...dto }, () =>
+            this.request<TargetTrader>(`/targets/${id}`, {
+                method: "PATCH",
+                body: JSON.stringify(dto),
+            })
+        );
     }
 
     async deleteTarget(id: string): Promise<boolean> {
-        const res = await this.request<{ deleted: boolean }>(`/targets/${id}`, {
-            method: "DELETE",
-        });
+        const res = await this.transportRequest("targets:delete", { id }, () =>
+            this.request<{ deleted: boolean }>(`/targets/${id}`, {
+                method: "DELETE",
+            })
+        );
         return res.deleted;
     }
 
     // --- Positions Ouvertes & Clôturées ---
     async getPositions(): Promise<OpenPosition[]> {
-        return await this.request<OpenPosition[]>("/positions");
+        return await this.transportRequest("positions:list", undefined, () =>
+            this.request<OpenPosition[]>("/positions")
+        );
     }
 
     async getClosedPositions(): Promise<OpenPosition[]> {
-        return await this.request<OpenPosition[]>("/positions/closed");
+        return await this.transportRequest("positions:closed", undefined, () =>
+            this.request<OpenPosition[]>("/positions/closed")
+        );
     }
 
-    async getClosedPositionsPaginated(params: ClosedPositionsQuery = {}): Promise<{
+    async getClosedSummary(since?: number): Promise<ClosedPositionsTotals> {
+        const payload = since && since > 0 ? { since } : {};
+        return await this.transportRequest("positions:closed-summary", payload, () => {
+            const query = since && since > 0 ? `?since=${encodeURIComponent(String(since))}` : "";
+            return this.request<ClosedPositionsTotals>(`/positions/closed-summary${query}`);
+        });
+    }
+
+    async getClosedPositionsPaginated(params: ClosedPositionsRequestParams = {}): Promise<{
         items: OpenPosition[];
         total: number;
         page: number;
@@ -105,103 +270,202 @@ class HttpClient {
         totalPages: number;
         totals: ClosedPositionsTotals;
     }> {
-        const query = new URLSearchParams();
-        if (params.page) query.set("page", String(params.page));
-        if (params.limit) query.set("limit", String(params.limit));
-        if (params.status && params.status !== "ALL") query.set("status", params.status);
-        if (params.since) query.set("since", String(params.since));
+        const wsPayload: Record<string, unknown> = {};
+        if (params.page !== undefined) wsPayload.page = params.page;
+        if (params.limit !== undefined) wsPayload.limit = params.limit;
+        if (params.status && params.status !== "ALL") wsPayload.status = params.status;
+        else if (params.status === "ALL") wsPayload.status = "ALL";
+        if (params.since !== undefined) wsPayload.since = params.since;
 
-        const queryString = query.toString() ? `?${query.toString()}` : "";
-        return await this.request<{
-            items: OpenPosition[];
-            total: number;
-            page: number;
-            limit: number;
-            totalPages: number;
-            totals: ClosedPositionsTotals;
-        }>(`/positions/closed${queryString}`);
-    }
+        return await this.transportRequest("positions:closed-paginated", wsPayload, () => {
+            const query = new URLSearchParams();
+            if (params.page) query.set("page", String(params.page));
+            if (params.limit) query.set("limit", String(params.limit));
+            if (params.status && params.status !== "ALL") query.set("status", params.status);
+            if (params.since) query.set("since", String(params.since));
 
-    async settlePositions(): Promise<{ settledCount: number; message: string }> {
-        return await this.request<{ settledCount: number; message: string }>("/positions/settle", {
-            method: "POST",
+            const queryString = query.toString() ? `?${query.toString()}` : "";
+            return this.request<{
+                items: OpenPosition[];
+                total: number;
+                page: number;
+                limit: number;
+                totalPages: number;
+                totals: ClosedPositionsTotals;
+            }>(`/positions/closed${queryString}`);
         });
     }
 
+    async requestPositionSync(): Promise<SyncRequestResponse> {
+        return await this.transportRequest("positions:sync-request", undefined, () =>
+            this.request<SyncRequestResponse>("/positions/sync-request", {
+                method: "POST",
+            })
+        );
+    }
+
     // --- Historique des Trades ---
-    async getTrades(params: { page?: number; limit?: number; status?: string } = {}): Promise<{
+    async getTrades(params: Partial<TradesQuery> = {}): Promise<{
         items: ExecutedTrade[];
         total: number;
         page: number;
         limit: number;
+        totalPages: number;
     }> {
-        const query = new URLSearchParams();
-        if (params.page) query.set("page", String(params.page));
-        if (params.limit) query.set("limit", String(params.limit));
-        if (params.status) query.set("status", params.status);
+        const trimmedSearch = params.search?.trim();
+        const wsPayload: Record<string, unknown> = {};
+        if (params.page !== undefined) wsPayload.page = params.page;
+        if (params.limit !== undefined) wsPayload.limit = params.limit;
+        if (params.status) wsPayload.status = params.status;
+        if (params.side) wsPayload.side = params.side;
+        if (params.targetAddress) wsPayload.targetAddress = params.targetAddress;
+        if (params.isDryRun && params.isDryRun !== "ALL") wsPayload.isDryRun = params.isDryRun;
+        if (trimmedSearch) wsPayload.search = trimmedSearch;
+        if (params.sortBy) wsPayload.sortBy = params.sortBy;
+        if (params.sortOrder) wsPayload.sortOrder = params.sortOrder;
 
-        const queryString = query.toString() ? `?${query.toString()}` : "";
-        return await this.request<{
-            items: ExecutedTrade[];
-            total: number;
-            page: number;
-            limit: number;
-        }>(`/trades${queryString}`);
+        return await this.transportRequest("trades:list", wsPayload, () => {
+            const query = new URLSearchParams();
+            if (params.page) query.set("page", String(params.page));
+            if (params.limit) query.set("limit", String(params.limit));
+            if (params.status) query.set("status", params.status);
+            if (params.side) query.set("side", params.side);
+            if (params.targetAddress) query.set("targetAddress", params.targetAddress);
+            if (params.isDryRun && params.isDryRun !== "ALL") {
+                query.set("isDryRun", params.isDryRun);
+            }
+            if (trimmedSearch) query.set("search", trimmedSearch);
+            if (params.sortBy) query.set("sortBy", params.sortBy);
+            if (params.sortOrder) query.set("sortOrder", params.sortOrder);
+
+            const queryString = query.toString() ? `?${query.toString()}` : "";
+            return this.request<{
+                items: ExecutedTrade[];
+                total: number;
+                page: number;
+                limit: number;
+                totalPages: number;
+            }>(`/trades${queryString}`);
+        });
     }
 
     // --- Configuration du Risque ---
     async getConfig(): Promise<RiskConfig> {
-        return await this.request<RiskConfig>("/config");
+        return await this.transportRequest("config:get", undefined, () =>
+            this.request<RiskConfig>("/config")
+        );
     }
 
     async updateConfig(dto: UpdateRiskConfigInput): Promise<RiskConfig> {
-        return await this.request<RiskConfig>("/config", {
-            method: "PUT",
-            body: JSON.stringify(dto),
-        });
+        return await this.transportRequest("config:update", dto, () =>
+            this.request<RiskConfig>("/config", {
+                method: "PUT",
+                body: JSON.stringify(dto),
+            })
+        );
     }
 
     // --- Gestion du Portefeuille Virtuel (Dry Run) ---
     async depositVirtualWallet(
         amountUsdc: number
     ): Promise<{ success: boolean; simulatedBalanceUsdc: number; availableCashUsdc: number }> {
-        return await this.request<{
-            success: boolean;
-            simulatedBalanceUsdc: number;
-            availableCashUsdc: number;
-        }>("/config/wallet/deposit", {
-            method: "POST",
-            body: JSON.stringify({ amountUsdc }),
-        });
+        return await this.transportRequest("config:wallet-deposit", { amountUsdc }, () =>
+            this.request<{
+                success: boolean;
+                simulatedBalanceUsdc: number;
+                availableCashUsdc: number;
+            }>("/config/wallet/deposit", {
+                method: "POST",
+                body: JSON.stringify({ amountUsdc }),
+            })
+        );
     }
 
     async withdrawVirtualWallet(
         amountUsdc: number
     ): Promise<{ success: boolean; simulatedBalanceUsdc: number; availableCashUsdc: number }> {
-        return await this.request<{
-            success: boolean;
-            simulatedBalanceUsdc: number;
-            availableCashUsdc: number;
-        }>("/config/wallet/withdraw", {
-            method: "POST",
-            body: JSON.stringify({ amountUsdc }),
-        });
+        return await this.transportRequest("config:wallet-withdraw", { amountUsdc }, () =>
+            this.request<{
+                success: boolean;
+                simulatedBalanceUsdc: number;
+                availableCashUsdc: number;
+            }>("/config/wallet/withdraw", {
+                method: "POST",
+                body: JSON.stringify({ amountUsdc }),
+            })
+        );
     }
 
-    // --- Métriques PnL Globales ---
+    // --- Métriques PnL Globales & Bilans Périodiques ---
     async getMetrics(): Promise<GlobalMetrics> {
-        return await this.request<GlobalMetrics>("/metrics");
+        return await this.transportRequest("metrics:get", undefined, () =>
+            this.request<GlobalMetrics>("/metrics")
+        );
     }
 
     async getPerformanceHistory(): Promise<PerformancePoint[]> {
-        return await this.request<PerformancePoint[]>("/metrics/performance-history");
+        return await this.transportRequest("metrics:performance-history", {}, () =>
+            this.request<PerformancePoint[]>("/metrics/performance-history")
+        );
+    }
+
+    async getPerformanceDashboard(
+        params: Partial<PerformanceDashboardQuery> = {}
+    ): Promise<PerformanceDashboardResponse> {
+        const wsPayload: Record<string, unknown> = {};
+        if (params.period) wsPayload.period = params.period;
+        if (params.targetAddress) wsPayload.targetAddress = params.targetAddress;
+        if (params.categories !== undefined) wsPayload.categories = params.categories;
+        if (params.maxPoints !== undefined) wsPayload.maxPoints = params.maxPoints;
+        if (params.maxMarkers !== undefined) wsPayload.maxMarkers = params.maxMarkers;
+
+        return await this.transportRequest("metrics:performance-dashboard", wsPayload, () => {
+            const query = new URLSearchParams();
+            if (params.period) query.set("period", params.period);
+            if (params.targetAddress) query.set("targetAddress", params.targetAddress);
+            if (params.categories !== undefined) query.set("categories", params.categories);
+            if (params.maxPoints !== undefined) query.set("maxPoints", String(params.maxPoints));
+            if (params.maxMarkers !== undefined) query.set("maxMarkers", String(params.maxMarkers));
+
+            const queryString = query.toString() ? `?${query.toString()}` : "";
+            return this.request<PerformanceDashboardResponse>(
+                `/metrics/performance-dashboard${queryString}`
+            );
+        });
+    }
+
+    async getPeriodSummary(
+        params: Partial<PeriodSummaryQueryParsed> = {}
+    ): Promise<PeriodSummaryResponse> {
+        const wsPayload: Record<string, unknown> = {};
+        if (params.granularity) wsPayload.granularity = params.granularity;
+        if (params.page !== undefined) wsPayload.page = params.page;
+        if (params.limit !== undefined) wsPayload.limit = params.limit;
+        if (params.sortBy) wsPayload.sortBy = params.sortBy;
+        if (params.sortOrder) wsPayload.sortOrder = params.sortOrder;
+        if (params.tz) wsPayload.tz = params.tz;
+
+        return await this.transportRequest("metrics:period-summary", wsPayload, () => {
+            const query = new URLSearchParams();
+            if (params.granularity) query.set("granularity", params.granularity);
+            if (params.page) query.set("page", String(params.page));
+            if (params.limit) query.set("limit", String(params.limit));
+            if (params.sortBy) query.set("sortBy", params.sortBy);
+            if (params.sortOrder) query.set("sortOrder", params.sortOrder);
+            if (params.tz) query.set("tz", params.tz);
+
+            const queryString = query.toString() ? `?${query.toString()}` : "";
+            return this.request<PeriodSummaryResponse>(`/metrics/period-summary${queryString}`);
+        });
     }
 
     // --- Reset Simulation ---
     async resetSimulation(): Promise<{ success: boolean; deletedTradesCount: number }> {
-        return await this.request<{ success: boolean; deletedTradesCount: number }>(
-            "/trades/reset-simulation",
-            { method: "POST" }
+        return await this.transportRequest("trades:reset-simulation", undefined, () =>
+            this.request<{ success: boolean; deletedTradesCount: number }>(
+                "/trades/reset-simulation",
+                { method: "POST" }
+            )
         );
     }
 }

@@ -1,0 +1,12 @@
+.git/
+node_modules/
+dist/
+.deno/
+coverage/
+tests/
+.env
+.env.*
+*.log
+.DS_Store
+SPEC.md
+README.md

@@ -1,126 +1,169 @@
-import type { OpenPosition } from "@lotso-trading/shared";
+import type { ClosedPositionsTotals, OpenPosition } from "@lotso-trading/shared";
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { api } from "../api/http-client.ts";
-import type { ClosedPositionsTotals } from "../utils/positions-summary.ts";
+import { DEFAULT_PAGE_SIZE } from "../composables/use-pagination.ts";
+import { isClosedPositionWin } from "../utils/closed-outcome.ts";
+import { readStoredEnum, readStoredPageSize, usePersistedRef } from "../utils/filter-storage.ts";
+import {
+    createEmptyClosedTotals,
+    type PositionFilterStatus,
+} from "./use-last-24h-summary.store.ts";
+
+const POSITION_FILTER_STATUSES: readonly PositionFilterStatus[] = [
+    "ALL",
+    "WIN",
+    "LOSS",
+    "CANCELLED",
+];
+const STORAGE_KEY_STATUS_FILTER = "pm_closed_journal_status_filter";
+const STORAGE_KEY_PAGE_SIZE = "pm_closed_journal_page_size";
 
 export const useClosedJournalStore = defineStore("closedJournal", () => {
     const items = ref<OpenPosition[]>([]);
     const total = ref(0);
     const page = ref(1);
-    const pageSize = 25;
+    const pageSize = usePersistedRef<number>(
+        STORAGE_KEY_PAGE_SIZE,
+        readStoredPageSize(STORAGE_KEY_PAGE_SIZE, DEFAULT_PAGE_SIZE)
+    );
     const totalPages = ref(1);
-    const hasMore = ref(true);
     const isLoading = ref(false);
-    const isLoadingMore = ref(false);
-    const filterStatus = ref<"ALL" | "WIN" | "LOSS">("ALL");
+    const filterStatus = usePersistedRef<PositionFilterStatus>(
+        STORAGE_KEY_STATUS_FILTER,
+        readStoredEnum(STORAGE_KEY_STATUS_FILTER, POSITION_FILTER_STATUSES, "ALL")
+    );
+    const totals = ref<ClosedPositionsTotals>(createEmptyClosedTotals());
+    const unfilteredTotals = ref<ClosedPositionsTotals>(createEmptyClosedTotals());
+    const unfilteredCount = ref(0);
 
-    const defaultTotals: ClosedPositionsTotals = {
-        count: 0,
-        totalInvested: 0,
-        totalPayout: 0,
-        totalGains: 0,
-        totalLosses: 0,
-        netPnl: 0,
-        totalShares: 0,
-        avgEntryPrice: 0,
-        winCount: 0,
-        lossCount: 0,
-        winRate: 0,
-        roiPercent: 0,
-    };
-
-    const totals = ref<ClosedPositionsTotals>({ ...defaultTotals });
-
-    async function loadInitial(status?: "ALL" | "WIN" | "LOSS"): Promise<void> {
+    async function loadPage(targetPage = page.value, status?: PositionFilterStatus): Promise<void> {
+        if (status !== undefined) {
+            filterStatus.value = status;
+        }
         isLoading.value = true;
-        page.value = 1;
-        filterStatus.value = status ?? "ALL";
-        hasMore.value = true;
+        page.value = Math.max(1, targetPage);
 
         try {
-            const res = await api.getClosedPositionsPaginated({
-                page: 1,
-                limit: pageSize,
-                status: filterStatus.value,
-            });
+            const needsUnfilteredSummary =
+                filterStatus.value !== "ALL" && unfilteredTotals.value.count === 0;
+            const summaryPromise = needsUnfilteredSummary
+                ? api.getClosedSummary().catch(() => null)
+                : Promise.resolve(null);
+
+            const [res, summary] = await Promise.all([
+                api.getClosedPositionsPaginated({
+                    page: page.value,
+                    limit: pageSize.value,
+                    status: filterStatus.value,
+                }),
+                summaryPromise,
+            ]);
 
             items.value = res.items;
             total.value = res.total;
-            totalPages.value = res.totalPages;
-            totals.value = res.totals || { ...defaultTotals };
-            hasMore.value = items.value.length < res.total;
+            page.value = res.page;
+            totalPages.value = Math.max(1, res.totalPages);
+            totals.value = res.totals || createEmptyClosedTotals();
+            if (filterStatus.value === "ALL") {
+                unfilteredCount.value = res.total;
+                unfilteredTotals.value = totals.value;
+            } else if (summary) {
+                unfilteredCount.value = summary.count;
+                unfilteredTotals.value = summary;
+            }
         } catch (err: unknown) {
-            console.warn("[ClosedJournalStore] Erreur chargement initial journal:", err);
+            console.warn("[ClosedJournalStore] Erreur chargement journal clôturé:", err);
         } finally {
             isLoading.value = false;
         }
     }
 
-    async function loadMore(): Promise<void> {
-        if (isLoadingMore.value || isLoading.value || !hasMore.value) return;
+    async function loadInitial(status?: PositionFilterStatus): Promise<void> {
+        await loadPage(1, status);
+    }
 
-        isLoadingMore.value = true;
-        const nextPage = page.value + 1;
+    async function setPage(nextPage: number): Promise<void> {
+        await loadPage(nextPage);
+    }
 
-        try {
-            const res = await api.getClosedPositionsPaginated({
-                page: nextPage,
-                limit: pageSize,
-                status: filterStatus.value,
-            });
+    async function setPageSize(nextSize: number): Promise<void> {
+        pageSize.value = Math.min(100, Math.max(1, Math.floor(nextSize)));
+        await loadPage(1);
+    }
 
-            if (res.items.length > 0) {
-                const existingIds = new Set(items.value.map((p) => p.id));
-                const newItems = res.items.filter((p) => !existingIds.has(p.id));
-                items.value.push(...newItems);
-                page.value = nextPage;
-            }
+    async function setFilterStatus(status: PositionFilterStatus): Promise<void> {
+        await loadPage(1, status);
+    }
 
-            total.value = res.total;
-            totalPages.value = res.totalPages;
-            if (res.totals) {
-                totals.value = res.totals;
-            }
-            hasMore.value = items.value.length < res.total;
-        } catch (err: unknown) {
-            console.warn("[ClosedJournalStore] Erreur chargement scroll journal:", err);
-        } finally {
-            isLoadingMore.value = false;
-        }
+    async function resetFilters(): Promise<void> {
+        await loadPage(1, "ALL");
     }
 
     function handlePositionClosed(closedPos: OpenPosition): void {
-        const isWin = closedPos.closeReason === "RESOLVED_WIN";
+        const isCancelled = closedPos.closeReason === "RESOLVED_CANCELLED";
+        const isWin = isClosedPositionWin(closedPos);
         const matchesFilter =
             filterStatus.value === "ALL" ||
-            (filterStatus.value === "WIN" && isWin) ||
-            (filterStatus.value === "LOSS" && !isWin);
+            (filterStatus.value === "CANCELLED" && isCancelled) ||
+            (filterStatus.value === "WIN" && !isCancelled && isWin) ||
+            (filterStatus.value === "LOSS" && !isCancelled && !isWin);
 
         if (!matchesFilter) return;
+
+        if (page.value !== 1) {
+            total.value += 1;
+            totalPages.value = Math.max(1, Math.ceil(total.value / pageSize.value));
+            return;
+        }
 
         const existingIdx = items.value.findIndex((p) => p.id === closedPos.id);
         if (existingIdx !== -1) {
             items.value[existingIdx] = closedPos;
         } else {
             items.value.unshift(closedPos);
+            if (items.value.length > pageSize.value) {
+                items.value.pop();
+            }
             total.value += 1;
+            totalPages.value = Math.max(1, Math.ceil(total.value / pageSize.value));
+        }
+    }
+
+    function handlePositionRedeemed(payload: {
+        conditionId?: string;
+        positionId?: string;
+        txHash?: string;
+        position?: OpenPosition;
+    }): void {
+        for (const item of items.value) {
+            if (
+                (payload.positionId && item.id === payload.positionId) ||
+                (payload.conditionId && item.conditionId === payload.conditionId)
+            ) {
+                item.settleTxHash = payload.txHash ?? payload.position?.settleTxHash;
+            }
         }
     }
 
     return {
         items,
         total,
+        unfilteredCount,
+        unfilteredTotals,
         page,
         pageSize,
         totalPages,
-        hasMore,
         isLoading,
-        isLoadingMore,
         filterStatus,
         totals,
+        loadPage,
         loadInitial,
-        loadMore,
+        setPage,
+        setPageSize,
+        setFilterStatus,
+        resetFilters,
         handlePositionClosed,
+        handlePositionRedeemed,
     };
 });

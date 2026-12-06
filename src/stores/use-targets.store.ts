@@ -1,11 +1,108 @@
-import type { AddTargetInput, TargetTrader, UpdateTargetInput } from "@lotso-trading/shared";
+import type {
+    AddTargetInput,
+    SortOrder,
+    TargetTrader,
+    UpdateTargetInput,
+} from "@lotso-trading/shared";
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { api } from "../api/http-client.ts";
+import { DEFAULT_PAGE_SIZE, usePagination } from "../composables/use-pagination.ts";
+import { readStoredEnum, readStoredPageSize, usePersistedRef } from "../utils/filter-storage.ts";
+import {
+    computeTargetPerformance,
+    sortTargets,
+    type TargetPerformanceStats,
+    type TargetSortField,
+} from "../utils/targets-sort.ts";
+import { usePositionsStore } from "./use-positions.store.ts";
+
+export type TargetsViewMode = "CARDS" | "TABLE";
+
+const VIEW_MODES: readonly TargetsViewMode[] = ["CARDS", "TABLE"];
+const SORT_FIELDS: readonly TargetSortField[] = ["wl", "winRate", "realizedPnl", "trades"];
+const SORT_ORDERS: readonly SortOrder[] = ["asc", "desc"];
+
+const STORAGE_KEY_VIEW_MODE = "pm_targets_view_mode";
+const STORAGE_KEY_SORT_BY = "pm_targets_sort_by";
+const STORAGE_KEY_SORT_ORDER = "pm_targets_sort_order";
+const STORAGE_KEY_PAGE_SIZE = "pm_targets_page_size";
 
 export const useTargetsStore = defineStore("targets", () => {
+    const positionsStore = usePositionsStore();
+
     const targets = ref<TargetTrader[]>([]);
     const isLoading = ref(false);
+
+    // Filtres, tri & pagination de l'onglet Cibles & Baleines
+    const viewMode = usePersistedRef<TargetsViewMode>(
+        STORAGE_KEY_VIEW_MODE,
+        readStoredEnum(STORAGE_KEY_VIEW_MODE, VIEW_MODES, "CARDS")
+    );
+    const sortBy = usePersistedRef<TargetSortField>(
+        STORAGE_KEY_SORT_BY,
+        readStoredEnum(STORAGE_KEY_SORT_BY, SORT_FIELDS, "realizedPnl")
+    );
+    const sortOrder = usePersistedRef<SortOrder>(
+        STORAGE_KEY_SORT_ORDER,
+        readStoredEnum(STORAGE_KEY_SORT_ORDER, SORT_ORDERS, "desc")
+    );
+    const page = ref(1);
+    const pageSize = usePersistedRef<number>(
+        STORAGE_KEY_PAGE_SIZE,
+        readStoredPageSize(STORAGE_KEY_PAGE_SIZE, DEFAULT_PAGE_SIZE)
+    );
+
+    const targetsPerformance = computed(() => {
+        const map = new Map<string, TargetPerformanceStats>();
+        for (const t of targets.value) {
+            map.set(t.id, computeTargetPerformance(t, positionsStore.closedPositions));
+        }
+        return map;
+    });
+
+    const sortedTargets = computed(() => {
+        return sortTargets(targets.value, targetsPerformance.value, sortBy.value, sortOrder.value);
+    });
+
+    const {
+        totalItems,
+        totalPages,
+        paginatedItems: paginatedTargets,
+        setPage,
+        setPageSize,
+    } = usePagination(sortedTargets, { page, pageSize });
+
+    function setViewMode(mode: TargetsViewMode): void {
+        viewMode.value = mode;
+    }
+
+    function setSortBy(field: TargetSortField): void {
+        sortBy.value = field;
+        setPage(1);
+    }
+
+    function toggleSort(field: TargetSortField): void {
+        if (sortBy.value === field) {
+            sortOrder.value = sortOrder.value === "desc" ? "asc" : "desc";
+        } else {
+            sortBy.value = field;
+            sortOrder.value = "desc";
+        }
+        setPage(1);
+    }
+
+    function toggleSortDirection(): void {
+        sortOrder.value = sortOrder.value === "desc" ? "asc" : "desc";
+        setPage(1);
+    }
+
+    function resetFilters(): void {
+        viewMode.value = "CARDS";
+        sortBy.value = "realizedPnl";
+        sortOrder.value = "desc";
+        setPage(1);
+    }
 
     async function fetchTargets(): Promise<void> {
         isLoading.value = true;
@@ -59,14 +156,52 @@ export const useTargetsStore = defineStore("targets", () => {
         }
     }
 
+    function handleTargetCreated(created: TargetTrader): void {
+        if (!created?.id) return;
+        if (!targets.value.some((t) => t.id === created.id)) {
+            targets.value.unshift(created);
+        }
+    }
+
+    function handleTargetDeleted(id: string): void {
+        if (!id) return;
+        targets.value = targets.value.filter((t) => t.id !== id);
+    }
+
+    function handleTargetsListUpdated(nextTargets: TargetTrader[]): void {
+        if (Array.isArray(nextTargets)) {
+            targets.value = nextTargets;
+        }
+    }
+
     return {
         targets,
         isLoading,
+        viewMode,
+        sortBy,
+        sortOrder,
+        page,
+        pageSize,
+        totalItems,
+        totalPages,
+        targetsPerformance,
+        sortedTargets,
+        paginatedTargets,
+        setViewMode,
+        setSortBy,
+        toggleSort,
+        toggleSortDirection,
+        setPage,
+        setPageSize,
+        resetFilters,
         fetchTargets,
         addTarget,
         toggleTarget,
         updateTarget,
         removeTarget,
         handleTargetUpdated,
+        handleTargetCreated,
+        handleTargetDeleted,
+        handleTargetsListUpdated,
     };
 });
