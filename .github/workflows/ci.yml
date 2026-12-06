@@ -26,7 +26,7 @@ jobs:
     name: Lint, Type-Check, Tests & Vite Build
     runs-on: ubuntu-latest
     env:
-      NODE_AUTH_TOKEN: ${{ secrets.GH_TOKEN || secrets.PAT_TOKEN || github.token }}
+      NODE_AUTH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout Dashboard Service
         uses: actions/checkout@v4
@@ -43,7 +43,7 @@ jobs:
 
       - name: Configure GitHub Packages Authentication
         env:
-          PKG_TOKEN: ${{ secrets.GH_TOKEN || secrets.PAT_TOKEN || github.token }}
+          PKG_TOKEN: ${{ github.token }}
         run: |
           echo "@lotso-trading:registry=https://npm.pkg.github.com/" > ~/.npmrc
           if [ -n "$PKG_TOKEN" ]; then
@@ -173,7 +173,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           secrets: |
-            github_token=${{ secrets.GH_TOKEN || secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
+            github_token=${{ secrets.GITHUB_TOKEN }}
 
   deploy:
     name: Deploy to Production
@@ -185,8 +185,17 @@ jobs:
       deploy_path: "/opt/copy-trading"
       commands: |
         IMAGE_TAG="ghcr.io/lotso-trading/dashboard:${{ needs.release.outputs.new_release_version }}"
-        echo '${{ github.token }}' | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-        docker pull "$IMAGE_TAG"
+        if ! docker pull "$IMAGE_TAG"; then
+          if [ -n "${GHCR_TOKEN:-}" ]; then
+            TMP_DOCKER_CFG=$(mktemp -d)
+            trap 'rm -rf "$TMP_DOCKER_CFG"' EXIT
+            export DOCKER_CONFIG="$TMP_DOCKER_CFG"
+            printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "${GHCR_ACTOR:-github-actions}" --password-stdin
+            docker pull "$IMAGE_TAG"
+          else
+            exit 1
+          fi
+        fi
         if [ ! -f docker-compose.swarm.yml ]; then
           curl -fsSL "https://raw.githubusercontent.com/Lotso-trading/lotso-core/main/docker-compose.swarm.yml" -o docker-compose.swarm.yml
         fi
