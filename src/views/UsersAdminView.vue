@@ -521,6 +521,7 @@ onMounted(() => {
         <input
           v-model="searchQuery"
           type="search"
+          aria-label="Rechercher un utilisateur"
           placeholder="Rechercher par identifiant, nom ou email..."
           class="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f17] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500/40 focus:border-rose-500 transition"
         />

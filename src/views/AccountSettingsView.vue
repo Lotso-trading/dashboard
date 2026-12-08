@@ -160,12 +160,15 @@ async function handleChangePassword(): Promise<void> {
         showCurrentPassword.value = false;
         showNewPassword.value = false;
         showConfirmNewPassword.value = false;
+        sessions.value = [];
         toastsStore.pushToast({
             tone: "success",
             title: "Mot de passe modifié",
-            message: "Toutes les autres sessions actives ont été révoquées par sécurité.",
+            message:
+                "Toutes vos sessions actives (y compris celle-ci) ont été révoquées par sécurité. Veuillez vous reconnecter.",
         });
-        await loadSessions(true);
+        await authStore.logout();
+        authStore.openLoginModal();
     } catch (err: unknown) {
         passwordError.value =
             err instanceof Error ? err.message : "Échec de la modification du mot de passe.";
@@ -589,17 +592,17 @@ async function handleSaveNotificationPrefs(): Promise<void> {
 }
 
 watch(
-    () => authStore.user,
-    () => {
-        syncProfileFormFromUser();
-        syncNotificationPrefsFromUser();
+    () => authStore.user?.id ?? null,
+    (nextUserId, prevUserId) => {
+        if (nextUserId && nextUserId !== prevUserId) {
+            syncProfileFormFromUser();
+            syncNotificationPrefsFromUser();
+        }
     },
     { immediate: true }
 );
 
 onMounted(async () => {
-    syncProfileFormFromUser();
-    syncNotificationPrefsFromUser();
     try {
         const fresh = await api.getMyAccount();
         authStore.setUserProfile(fresh);
@@ -758,6 +761,15 @@ onMounted(async () => {
             </h3>
           </div>
           <AppBadge variant="neutral" size="xs">12+ car. requis</AppBadge>
+        </div>
+
+        <div
+          class="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2"
+        >
+          <AppIcon name="info" :size="14" class="text-amber-500 shrink-0 mt-0.5" />
+          <span>
+            Par sécurité, la modification du mot de passe révoque immédiatement toutes vos sessions actives (y compris celle-ci) et impose une reconnexion.
+          </span>
         </div>
 
         <div

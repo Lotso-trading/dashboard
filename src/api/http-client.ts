@@ -152,6 +152,7 @@ const NON_SESSION_401_PATHS = new Set([
     "/auth/setup",
     "/auth/setup/status",
     "/auth/session",
+    "/auth/logout",
 ]);
 
 const CREDENTIAL_CHECK_401_PATHS = new Set([

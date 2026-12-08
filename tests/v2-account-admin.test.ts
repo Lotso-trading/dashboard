@@ -14,6 +14,7 @@ import {
     type UserProfile,
 } from "@lotso-trading/shared";
 import { createPinia, setActivePinia } from "pinia";
+import { useAuthStore } from "../src/stores/use-auth.store.ts";
 import {
     buildSystemConfigPatch,
     createSystemConfigDraft,
@@ -432,17 +433,22 @@ Deno.test("Audit vues Task 3 - QR local sans fuite, zéro dialogue natif, zéro 
     assertMatch(accountVue, /backupCodes/);
     assertMatch(accountVue, /AppConfirmModal/);
     assertMatch(accountVue, /Notification\.requestPermission/);
+    assertMatch(accountVue, /await\s+authStore\.logout\(\)/);
+    assertMatch(accountVue, /authStore\.openLoginModal\(\)/);
+    assertMatch(accountVue, /authStore\.user\?\.id/);
 
-    // UsersAdminView : pas de reset 2FA admin inexistant, génération mot de passe fort, modals AppModal/AppConfirmModal
+    // UsersAdminView : pas de reset 2FA admin inexistant, génération mot de passe fort, modals AppModal/AppConfirmModal, aria-label recherche
     assertMatch(usersVue, /generateStrongPassword/);
     assertMatch(usersVue, /evaluatePasswordStrength/);
     assertMatch(usersVue, /AppModal/);
     assertMatch(usersVue, /AppConfirmModal/);
+    assertMatch(usersVue, /aria-label="Rechercher un utilisateur"/);
     assertNotMatch(usersVue, /reset.*2fa|2fa.*reset/i);
 
-    // SystemConfigView & SystemConfigSecretField : badges Configuré / Non configuré, masquage et buildSystemConfigPatch
+    // SystemConfigView & SystemConfigSecretField : badges Configuré / Non configuré, masquage, buildSystemConfigPatch et fetchAndReset boolean
     assertMatch(sysCfgVue, /buildSystemConfigPatch/);
     assertMatch(sysCfgVue, /SystemConfigSecretField/);
+    assertMatch(sysCfgVue, /async function fetchAndReset\(\): Promise<boolean>/);
     assertMatch(secretFieldVue, /Configuré/);
     assertMatch(secretFieldVue, /Non configuré/);
     assertMatch(secretFieldVue, /Laisser vide pour conserver/);
@@ -468,5 +474,26 @@ Deno.test("Audit vues Task 3 - QR local sans fuite, zéro dialogue natif, zéro 
             appIconVue.match(new RegExp(`["']?${iconKey}["']?\\s*:`)),
             `Icône manquante dans AppIcon.vue: ${iconKey}`
         );
+    }
+});
+
+Deno.test("useAuthStore.logout - un 401 sur /auth/logout après révocation ne déclenche pas d'erreur Session expirée", async () => {
+    setActivePinia(createPinia());
+    const authStore = useAuthStore();
+    const originalFetch = globalThis.fetch;
+
+    try {
+        authStore.isAuthenticated = true;
+        authStore.setUserProfile(createSampleUser());
+        globalThis.fetch = (() => {
+            return Promise.resolve(errorResponse("Session révoquée", 401, "UnauthorizedException"));
+        }) as typeof fetch;
+
+        await authStore.logout();
+        assertEquals(authStore.isAuthenticated, false);
+        assertEquals(authStore.user, null);
+        assertEquals(authStore.error, null);
+    } finally {
+        globalThis.fetch = originalFetch;
     }
 });

@@ -163,12 +163,14 @@ function toggleClearSecret(key: SecretSystemConfigKey): void {
     }
 }
 
-async function fetchAndReset(): Promise<void> {
+async function fetchAndReset(): Promise<boolean> {
     try {
         await systemConfigStore.fetchConfig();
         applyDraftFromStore();
+        return !systemConfigStore.error;
     } catch {
         // Erreur déjà portée par systemConfigStore.error
+        return false;
     }
 }
 
@@ -187,12 +189,14 @@ function cancelReloadConfirm(): void {
 
 async function executeReloadConfirm(): Promise<void> {
     reloadConfirmOpen.value = false;
-    await fetchAndReset();
-    toastsStore.pushToast({
-        tone: "info",
-        title: "Configuration rechargée",
-        message: "Les modifications locales non enregistrées ont été annulées.",
-    });
+    const ok = await fetchAndReset();
+    if (ok) {
+        toastsStore.pushToast({
+            tone: "info",
+            title: "Configuration rechargée",
+            message: "Les modifications locales non enregistrées ont été annulées.",
+        });
+    }
 }
 
 function handleResetDraft(): void {
