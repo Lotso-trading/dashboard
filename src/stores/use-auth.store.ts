@@ -94,6 +94,7 @@ export const useAuthStore = defineStore("auth", () => {
                 user.value = session.user ?? null;
                 expiresAt.value = session.expiresAt ?? null;
                 pending2faChallenge.value = null;
+                twoFactorSetupRequired.value = Boolean(session.twoFactorSetupRequired);
                 error.value = null;
             } else {
                 clearAuthenticatedState(null);

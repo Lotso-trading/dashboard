@@ -18,6 +18,7 @@ import {
     parseHashToTab,
     resolveTabNavigation,
 } from "../src/utils/navigation-permissions.ts";
+import { matchesDashboardExecutionMode } from "../src/utils/ws-event-mode.ts";
 
 async function readDashboardFile(relativePath: string): Promise<string> {
     const fileUrl = new URL(`../${relativePath}`, import.meta.url);
@@ -436,4 +437,44 @@ Deno.test("UI Foundation & Audit - zéro confirm()/alert() natifs, zéro AuthLog
 
     assertMatch(synthesisVue, /ActionLockWrapper/);
     assertMatch(synthesisVue, /canOperate/);
+});
+
+Deno.test("Final Fix Wave - A11y AppModal/AppConfirmModal, guard fermeture AuthLoginModal, nettoyage AppIcon et isolation WS DashboardView", async () => {
+    const [appModalVue, appConfirmVue, authModalVue, appIconVue, dashboardVue] = await Promise.all([
+        readDashboardFile("src/components/ui/AppModal.vue"),
+        readDashboardFile("src/components/ui/AppConfirmModal.vue"),
+        readDashboardFile("src/components/AuthLoginModal.vue"),
+        readDashboardFile("src/components/ui/AppIcon.vue"),
+        readDashboardFile("src/views/DashboardView.vue"),
+    ]);
+
+    // AppModal : role, aria-modal, aria-labelledby relié au titre h3
+    assertMatch(appModalVue, /role\?:\s*"dialog"\s*\|\s*"alertdialog"/);
+    assertMatch(appModalVue, /:role="role"/);
+    assertMatch(appModalVue, /:aria-modal="ariaModal"/);
+    assertMatch(appModalVue, /:aria-labelledby="titleId"/);
+    assertMatch(appModalVue, /<h3\s+:id="titleId"/);
+
+    // AppConfirmModal : délègue role="alertdialog" à AppModal sans doublon interne
+    assertMatch(appConfirmVue, /role="alertdialog"/);
+    assertEquals(appConfirmVue.match(/role="alertdialog"/g)?.length ?? 0, 1);
+
+    // AuthLoginModal : empêche la fermeture pendant un login/setup en cours
+    assertMatch(
+        authModalVue,
+        /function handleClose\(\): void \{\s*if \(authStore\.isLoggingIn\) return;/
+    );
+
+    // AppIcon : suppression de l'icône inutilisée Mail
+    assertNotMatch(appIconVue, /\bMail\b/);
+    assertNotMatch(appIconVue, /\bmail\s*:\s*Mail/);
+
+    // DashboardView + utilitaire matchesDashboardExecutionMode : filtrage strict par mode d'exécution actif
+    assertMatch(dashboardVue, /matchesDashboardExecutionMode/);
+    assertEquals(matchesDashboardExecutionMode(false, false), true);
+    assertEquals(matchesDashboardExecutionMode(true, true), true);
+    assertEquals(matchesDashboardExecutionMode(true, false), false);
+    assertEquals(matchesDashboardExecutionMode(false, true), false);
+    assertEquals(matchesDashboardExecutionMode(undefined, false), true);
+    assertEquals(matchesDashboardExecutionMode(true, undefined), true);
 });

@@ -47,6 +47,7 @@ import {
     resolveTabNavigation,
 } from "../utils/navigation-permissions.ts";
 import { getTimeWindowSinceMs } from "../utils/positions-summary.ts";
+import { matchesDashboardExecutionMode } from "../utils/ws-event-mode.ts";
 import AccountSettingsView from "./AccountSettingsView.vue";
 import ClosedPositionsJournalView from "./ClosedPositionsJournalView.vue";
 import LogsErrorsView from "./LogsErrorsView.vue";
@@ -255,17 +256,34 @@ onMounted(async () => {
             systemStore.handleVersionsUpdated(data as ServiceVersions);
         }),
         wsClient.on("trade:created", (trade) => {
-            tradesStore.handleTradeCreated(trade as ExecutedTrade);
+            const executed = trade as ExecutedTrade;
+            if (!matchesDashboardExecutionMode(executed?.isDryRun, configStore.config?.dryRun)) {
+                return;
+            }
+            tradesStore.handleTradeCreated(executed);
         }),
         wsClient.on("position:updated", (pos) => {
-            positionsStore.handlePositionUpdated(pos as OpenPosition);
+            const position = pos as OpenPosition;
+            if (!matchesDashboardExecutionMode(position?.isDryRun, configStore.config?.dryRun)) {
+                return;
+            }
+            positionsStore.handlePositionUpdated(position);
         }),
         wsClient.on("position:closed", (data) => {
             const closed = data as {
                 conditionId?: string;
                 positionId?: string;
+                isDryRun?: boolean;
                 position?: OpenPosition;
             };
+            if (
+                !matchesDashboardExecutionMode(
+                    closed?.position?.isDryRun ?? closed?.isDryRun,
+                    configStore.config?.dryRun
+                )
+            ) {
+                return;
+            }
             if (closed?.conditionId) {
                 positionsStore.handlePositionClosed(
                     closed.conditionId,
@@ -295,8 +313,17 @@ onMounted(async () => {
                 conditionId?: string;
                 positionId?: string;
                 txHash?: string;
+                isDryRun?: boolean;
                 position?: OpenPosition;
             };
+            if (
+                !matchesDashboardExecutionMode(
+                    redeemed?.position?.isDryRun ?? redeemed?.isDryRun,
+                    configStore.config?.dryRun
+                )
+            ) {
+                return;
+            }
             positionsStore.handlePositionRedeemed(redeemed);
             last24hStore.handlePositionRedeemed(redeemed);
             closedJournalStore.handlePositionRedeemed(redeemed);

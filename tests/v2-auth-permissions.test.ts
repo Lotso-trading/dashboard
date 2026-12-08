@@ -11,7 +11,7 @@ import type {
     WebNotificationsListResponse,
 } from "@lotso-trading/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { api } from "../src/api/http-client.ts";
+import { api, shouldNotifySessionExpired } from "../src/api/http-client.ts";
 import { wsClient } from "../src/api/websocket-client.ts";
 import { usePermissions } from "../src/composables/use-permissions.ts";
 import { useAuthStore } from "../src/stores/use-auth.store.ts";
@@ -735,5 +735,112 @@ Deno.test("useToastsStore & installGlobalErrorHandlers - capture les erreurs Vue
     } finally {
         cleanup();
         toastsStore.clearToasts();
+    }
+});
+
+Deno.test("Final Fix Wave - useToastsStore (MAX_VISIBLE_TOASTS=5, durationMs=0), checkSession(twoFactorSetupRequired) et shouldNotifySessionExpired", async () => {
+    setActivePinia(createPinia());
+    const authStore = useAuthStore();
+    const toastsStore = useToastsStore();
+    const originalFetch = globalThis.fetch;
+
+    try {
+        // 1. Toasts: plafond MAX_VISIBLE_TOASTS=5 + durationMs=0 persistant
+        const persistentId = toastsStore.pushToast({
+            tone: "warning",
+            title: "Toast persistant",
+            durationMs: 0,
+        });
+        assertEquals(toastsStore.toasts[0]?.durationMs, 0);
+        for (let i = 1; i <= 5; i++) {
+            toastsStore.pushToast({ tone: "info", title: `Toast #${i}`, durationMs: 0 });
+        }
+        assertEquals(toastsStore.toasts.length, 5);
+        assertEquals(
+            toastsStore.toasts.some((t) => t.id === persistentId),
+            false
+        );
+        assertEquals(toastsStore.toasts[0]?.title, "Toast #1");
+        assertEquals(toastsStore.toasts[4]?.title, "Toast #5");
+        toastsStore.clearToasts();
+
+        // 2. shouldNotifySessionExpired sur CREDENTIAL_CHECK_401_PATHS
+        assertEquals(
+            shouldNotifySessionExpired("/account/password", "Mot de passe actuel invalide"),
+            false
+        );
+        assertEquals(
+            shouldNotifySessionExpired(
+                "/account/2fa/confirm",
+                "Code TOTP de confirmation invalide"
+            ),
+            false
+        );
+        assertEquals(
+            shouldNotifySessionExpired("/account/2fa/disable", "Mot de passe invalide"),
+            false
+        );
+        assertEquals(
+            shouldNotifySessionExpired("/account/2fa/disable", "Code 2FA invalide"),
+            false
+        );
+        // Toute autre erreur 401 (session expirée, token révoqué, message inconnu) DOIT déconnecter
+        assertEquals(shouldNotifySessionExpired("/account/password", "Jeton JWT expiré"), true);
+        assertEquals(
+            shouldNotifySessionExpired("/account/password", "Authentification requise"),
+            true
+        );
+        assertEquals(shouldNotifySessionExpired("/account/2fa/confirm", ""), true);
+        assertEquals(shouldNotifySessionExpired("/account/2fa/disable", "Session révoquée"), true);
+
+        // 3. checkSession() restaure twoFactorSetupRequired au rechargement
+        const adminUser = createMockUser({ role: "ADMIN", twoFactorEnabled: false });
+        globalThis.fetch = ((url: string | URL | Request) => {
+            if (String(url) === "/api/auth/session") {
+                return Promise.resolve(
+                    jsonResponse({
+                        authenticated: true,
+                        setupRequired: false,
+                        twoFactorSetupRequired: true,
+                        expiresAt: Date.now() + 3600_000,
+                        user: adminUser,
+                    })
+                );
+            }
+            return Promise.resolve(errorResponse("Mot de passe actuel invalide", 401));
+        }) as typeof fetch;
+
+        const restored = await authStore.checkSession();
+        assertEquals(restored, true);
+        assertEquals(authStore.twoFactorSetupRequired, true);
+
+        // Vérifie via api.changePassword qu'un 401 mot de passe invalide n'expire pas la session
+        let rejectedPassword = false;
+        try {
+            await api.changePassword({
+                currentPassword: "wrong",
+                newPassword: "NewStrong!Password12",
+            });
+        } catch {
+            rejectedPassword = true;
+        }
+        assertEquals(rejectedPassword, true);
+        assertEquals(authStore.isAuthenticated, true);
+
+        // Tandis qu'un 401 générique sur /account/2fa/confirm expire bien la session
+        globalThis.fetch = (() =>
+            Promise.resolve(errorResponse("Session expirée ou invalide", 401))) as typeof fetch;
+        let rejectedSession = false;
+        try {
+            await api.confirm2fa({ code: "123456" });
+        } catch {
+            rejectedSession = true;
+        }
+        assertEquals(rejectedSession, true);
+        assertEquals(authStore.isAuthenticated, false);
+        assertEquals(authStore.twoFactorSetupRequired, false);
+    } finally {
+        toastsStore.clearToasts();
+        globalThis.fetch = originalFetch;
     }
 });

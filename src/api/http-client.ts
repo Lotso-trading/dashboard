@@ -161,14 +161,14 @@ const CREDENTIAL_CHECK_401_PATHS = new Set([
     "/account/2fa/disable",
 ]);
 
-function shouldNotifySessionExpired(path: string, errorMessage: string): boolean {
+export function shouldNotifySessionExpired(path: string, errorMessage: string): boolean {
     if (NON_SESSION_401_PATHS.has(path)) return false;
     if (CREDENTIAL_CHECK_401_PATHS.has(path)) {
-        return (
-            errorMessage.includes("Session") ||
-            errorMessage.includes("Authentification requise") ||
-            errorMessage.includes("jeton JWT")
-        );
+        const isCredentialMismatch =
+            errorMessage.includes("Mot de passe") ||
+            errorMessage.includes("Code TOTP") ||
+            errorMessage.includes("Code 2FA");
+        return !isCredentialMismatch;
     }
     return true;
 }

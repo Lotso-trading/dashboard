@@ -8,11 +8,17 @@ withDefaults(
         subtitle?: string;
         icon?: IconName;
         maxWidthClass?: string;
+        role?: "dialog" | "alertdialog";
+        ariaModal?: boolean;
     }>(),
     {
         maxWidthClass: "max-w-md",
+        role: "dialog",
+        ariaModal: true,
     }
 );
+
+const titleId = `app-modal-title-${Math.random().toString(36).slice(2, 10)}`;
 
 const emit = defineEmits<(e: "close") => void>();
 
@@ -37,6 +43,9 @@ onBeforeUnmount(() => {
     @click.self="emit('close')"
   >
     <div
+      :role="role"
+      :aria-modal="ariaModal"
+      :aria-labelledby="titleId"
       :class="[
         'bg-white dark:bg-[#121721] border border-slate-200 dark:border-slate-700/80 rounded-2xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-2xl relative transition-colors',
         maxWidthClass,
@@ -52,7 +61,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="min-w-0">
             <div class="flex items-center flex-wrap gap-2">
-              <h3 class="text-base font-bold text-slate-900 dark:text-white">
+              <h3 :id="titleId" class="text-base font-bold text-slate-900 dark:text-white">
                 {{ title }}
               </h3>
               <slot name="badge" />

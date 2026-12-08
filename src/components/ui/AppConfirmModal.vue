@@ -78,9 +78,10 @@ function handleConfirm(): void {
     :subtitle="subtitle"
     :icon="resolvedIcon"
     max-width-class="max-w-md"
+    role="alertdialog"
     @close="handleCancel"
   >
-    <div role="alertdialog" aria-modal="true" class="space-y-4">
+    <div class="space-y-4">
       <div :class="['rounded-xl border p-3.5 text-xs leading-relaxed space-y-1.5', bannerClasses]">
         <p class="font-semibold">{{ message }}</p>
         <p v-if="details" class="text-[11px] opacity-90">{{ details }}</p>

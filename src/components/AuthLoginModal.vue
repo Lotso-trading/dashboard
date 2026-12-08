@@ -98,6 +98,7 @@ function clearSensitiveInputs(): void {
 }
 
 function handleClose(): void {
+    if (authStore.isLoggingIn) return;
     clearSensitiveInputs();
     authStore.closeLoginModal();
 }
