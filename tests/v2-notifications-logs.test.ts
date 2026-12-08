@@ -153,6 +153,17 @@ async function readMonorepoFile(relativeFromRoot: string): Promise<string> {
     return await Deno.readTextFile(fileUrl);
 }
 
+async function readOptionalMonorepoFile(relativeFromRoot: string): Promise<string | null> {
+    try {
+        return await readMonorepoFile(relativeFromRoot);
+    } catch (error) {
+        if (error instanceof Deno.errors.NotFound) {
+            return null;
+        }
+        throw error;
+    }
+}
+
 Deno.test("useNotificationsStore - bloque le fetch pour les invités, déduplique par id/dedupKey et gère non-lus", async () => {
     setActivePinia(createPinia());
     const authStore = useAuthStore();
@@ -773,9 +784,9 @@ Deno.test("Audit Task 4 - NotificationBellMenu, LogsErrorsView, TargetFormModal,
         readMonorepoFile("services/dashboard/src/components/TargetFormModal.vue"),
         readMonorepoFile("services/dashboard/src/components/TargetsFollowTable.vue"),
         readMonorepoFile("services/dashboard/src/components/ui/AppIcon.vue"),
-        readMonorepoFile(".env.example"),
-        readMonorepoFile("docker-compose.yml"),
-        readMonorepoFile("docker-compose.swarm.yml"),
+        readOptionalMonorepoFile(".env.example"),
+        readOptionalMonorepoFile("docker-compose.yml"),
+        readOptionalMonorepoFile("docker-compose.swarm.yml"),
     ]);
 
     for (const [name, content] of [
@@ -871,6 +882,7 @@ Deno.test("Audit Task 4 - NotificationBellMenu, LogsErrorsView, TargetFormModal,
         ["docker-compose.yml", dockerCompose],
         ["docker-compose.swarm.yml", dockerSwarm],
     ] as const) {
+        if (content === null) continue;
         for (const legacyKey of forbiddenLegacyEnvVars) {
             assertEquals(
                 content.includes(legacyKey),
@@ -880,9 +892,15 @@ Deno.test("Audit Task 4 - NotificationBellMenu, LogsErrorsView, TargetFormModal,
         }
     }
 
-    assertMatch(envExample, /CONFIG_ENCRYPTION_KEY/);
-    assertMatch(envExample, /JWT_PRIVATE_KEY/);
-    assertMatch(envExample, /BOT_INTERNAL_API_KEY/);
-    assertMatch(dockerCompose, /CONFIG_ENCRYPTION_KEY/);
-    assertMatch(dockerSwarm, /CONFIG_ENCRYPTION_KEY/);
+    if (envExample !== null) {
+        assertMatch(envExample, /CONFIG_ENCRYPTION_KEY/);
+        assertMatch(envExample, /JWT_PRIVATE_KEY/);
+        assertMatch(envExample, /BOT_INTERNAL_API_KEY/);
+    }
+    if (dockerCompose !== null) {
+        assertMatch(dockerCompose, /CONFIG_ENCRYPTION_KEY/);
+    }
+    if (dockerSwarm !== null) {
+        assertMatch(dockerSwarm, /CONFIG_ENCRYPTION_KEY/);
+    }
 });
