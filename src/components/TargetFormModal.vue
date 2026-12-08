@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { SizingMode, TargetTrader } from "@lotso-trading/shared";
 import { computed, ref, watch } from "vue";
+import { usePermissions } from "../composables/use-permissions.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
+import { useToastsStore } from "../stores/use-toasts.store.ts";
 import { formatCurrency } from "../utils/formatters.ts";
 import AppIcon from "./ui/AppIcon.vue";
 import AppModal from "./ui/AppModal.vue";
@@ -16,6 +18,9 @@ const emit = defineEmits<(e: "close") => void>();
 
 const targetsStore = useTargetsStore();
 const configStore = useConfigStore();
+const toastsStore = useToastsStore();
+const permissions = usePermissions();
+const { canOperate } = permissions;
 
 const isEditMode = computed(() => Boolean(props.target));
 
@@ -141,6 +146,11 @@ function parseOptionalNumberField(
 }
 
 async function handleSubmit(): Promise<void> {
+    if (
+        !permissions.requireAction(isEditMode.value ? "modifier cette cible" : "ajouter une cible")
+    ) {
+        return;
+    }
     errorMessage.value = "";
 
     const trimmedAlias = alias.value.trim();
@@ -289,6 +299,11 @@ async function handleSubmit(): Promise<void> {
                 enabled: enabled.value,
             });
         }
+        toastsStore.pushToast({
+            tone: "success",
+            title: isEditMode.value ? "Cible mise à jour" : "Nouvelle cible ajoutée",
+            message: `« ${trimmedAlias} » a été enregistrée.`,
+        });
         emit("close");
     } catch (err: unknown) {
         errorMessage.value =
@@ -543,8 +558,8 @@ async function handleSubmit(): Promise<void> {
         </button>
         <button
           type="submit"
-          :disabled="isSubmitting"
-          class="px-5 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition disabled:opacity-50 cursor-pointer shadow-sm inline-flex items-center gap-1.5"
+          :disabled="isSubmitting || !canOperate"
+          class="px-5 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition disabled:opacity-50 disabled:cursor-not-allowed shadow-sm cursor-pointer inline-flex items-center gap-1.5"
         >
           <AppIcon v-if="isSubmitting" name="refresh-cw" :size="13" class="animate-spin" />
           <span>

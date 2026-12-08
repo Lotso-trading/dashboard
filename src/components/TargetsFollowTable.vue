@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import type { TargetTrader } from "@lotso-trading/shared";
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { usePermissions } from "../composables/use-permissions.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
+import { useToastsStore } from "../stores/use-toasts.store.ts";
 import { formatCurrency, formatSignedCurrency, truncateAddress } from "../utils/formatters.ts";
 import type { TargetSortField } from "../utils/targets-sort.ts";
 import TargetFormModal from "./TargetFormModal.vue";
+import ActionLockWrapper from "./ui/ActionLockWrapper.vue";
 import AppBadge from "./ui/AppBadge.vue";
+import AppConfirmModal from "./ui/AppConfirmModal.vue";
 import AppEmptyState from "./ui/AppEmptyState.vue";
 import AppIcon from "./ui/AppIcon.vue";
 import AppPagination from "./ui/AppPagination.vue";
@@ -14,9 +18,20 @@ import AppToggle from "./ui/AppToggle.vue";
 import SortableTh from "./ui/SortableTh.vue";
 
 const targetsStore = useTargetsStore();
+const toastsStore = useToastsStore();
+const permissions = usePermissions();
+const { canOperate } = permissions;
 
 const isModalOpen = ref(false);
 const editingTarget = ref<TargetTrader | null>(null);
+const targetPendingDelete = ref<{ id: string; alias: string } | null>(null);
+const isDeletingTarget = ref(false);
+
+const deleteConfirmMessage = computed(() =>
+    targetPendingDelete.value
+        ? `Confirmez-vous l'arrêt du suivi de la cible « ${targetPendingDelete.value.alias} » ?`
+        : ""
+);
 
 const viewOptions = [
     { value: "CARDS" as const, label: "Cartes", icon: "layout-grid" as const },
@@ -41,11 +56,13 @@ function handleSortSelectChange(event: Event): void {
 }
 
 function openCreateModal(): void {
+    if (!permissions.requireAction("ajouter une baleine")) return;
     editingTarget.value = null;
     isModalOpen.value = true;
 }
 
 function openEditModal(target: TargetTrader): void {
+    if (!permissions.requireAction(`modifier la cible ${target.alias}`)) return;
     editingTarget.value = target;
     isModalOpen.value = true;
 }
@@ -56,12 +73,53 @@ function closeModal(): void {
 }
 
 async function handleToggle(id: string, nextStatus: boolean): Promise<void> {
-    await targetsStore.toggleTarget(id, nextStatus);
+    if (!permissions.requireAction("activer ou mettre en pause une cible")) return;
+    try {
+        await targetsStore.toggleTarget(id, nextStatus);
+        toastsStore.pushToast({
+            tone: "success",
+            title: nextStatus ? "Cible activée" : "Cible mise en pause",
+        });
+    } catch (err: unknown) {
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Impossible de modifier le statut",
+            message: err instanceof Error ? err.message : "Erreur inconnue.",
+        });
+    }
 }
 
-async function handleDelete(id: string, alias: string): Promise<void> {
-    if (confirm(`Confirmez-vous l'arrêt du suivi de la cible "${alias}" ?`)) {
-        await targetsStore.removeTarget(id);
+function handleDelete(id: string, alias: string): void {
+    if (!permissions.requireAction(`supprimer la cible ${alias}`)) return;
+    targetPendingDelete.value = { id, alias };
+}
+
+function cancelDeleteTarget(): void {
+    if (isDeletingTarget.value) return;
+    targetPendingDelete.value = null;
+}
+
+async function confirmDeleteTarget(): Promise<void> {
+    const pending = targetPendingDelete.value;
+    if (!pending) return;
+
+    isDeletingTarget.value = true;
+    try {
+        await targetsStore.removeTarget(pending.id);
+        toastsStore.pushToast({
+            tone: "success",
+            title: "Cible retirée",
+            message: `Le suivi de « ${pending.alias} » a été arrêté.`,
+        });
+        targetPendingDelete.value = null;
+    } catch (err: unknown) {
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Échec de la suppression",
+            message: err instanceof Error ? err.message : "Erreur inconnue.",
+        });
+    } finally {
+        isDeletingTarget.value = false;
     }
 }
 </script>
@@ -121,14 +179,21 @@ async function handleDelete(id: string, alias: string): Promise<void> {
           @update:model-value="(val) => targetsStore.setViewMode(val)"
         />
 
-        <button
-          type="button"
-          @click="openCreateModal"
-          class="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer whitespace-nowrap"
+        <ActionLockWrapper
+          :locked="!canOperate"
+          action-label="ajouter une baleine"
+          badge-position="corner"
         >
-          <AppIcon name="plus" :size="14" />
-          <span>Ajouter une baleine</span>
-        </button>
+          <button
+            type="button"
+            @click="openCreateModal"
+            :disabled="!canOperate"
+            class="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer whitespace-nowrap"
+          >
+            <AppIcon :name="canOperate ? 'plus' : 'lock'" :size="14" />
+            <span>Ajouter une baleine</span>
+          </button>
+        </ActionLockWrapper>
       </div>
     </div>
 
@@ -174,13 +239,20 @@ async function handleDelete(id: string, alias: string): Promise<void> {
               </div>
             </div>
 
-            <AppToggle
-              :model-value="target.enabled"
-              active-color="emerald"
-              size="sm"
-              :title="target.enabled ? 'Mettre en pause' : 'Activer'"
-              @update:model-value="(val) => handleToggle(target.id, val)"
-            />
+            <ActionLockWrapper
+              :locked="!canOperate"
+              action-label="modifier le statut de cette cible"
+              badge-position="corner"
+            >
+              <AppToggle
+                :model-value="target.enabled"
+                :disabled="!canOperate"
+                active-color="emerald"
+                size="sm"
+                :title="target.enabled ? 'Mettre en pause' : 'Activer'"
+                @update:model-value="(val) => handleToggle(target.id, val)"
+              />
+            </ActionLockWrapper>
           </div>
 
           <!-- Badges de configuration -->
@@ -288,24 +360,38 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             </a>
 
             <div class="flex items-center gap-1">
-              <button
-                type="button"
-                @click="openEditModal(target)"
-                class="text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 text-xs inline-flex items-center gap-1 transition px-2 py-1 rounded-lg hover:bg-blue-500/10 cursor-pointer"
-                title="Modifier cette baleine"
+              <ActionLockWrapper
+                :locked="!canOperate"
+                action-label="modifier cette cible"
+                badge-position="none"
               >
-                <AppIcon name="pencil" :size="13" />
-                <span>Modifier</span>
-              </button>
+                <button
+                  type="button"
+                  @click="openEditModal(target)"
+                  :disabled="!canOperate"
+                  class="text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 text-xs inline-flex items-center gap-1 transition px-2 py-1 rounded-lg hover:bg-blue-500/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Modifier cette baleine"
+                >
+                  <AppIcon :name="canOperate ? 'pencil' : 'lock'" :size="13" />
+                  <span>Modifier</span>
+                </button>
+              </ActionLockWrapper>
 
-              <button
-                type="button"
-                @click="handleDelete(target.id, target.alias)"
-                class="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 text-xs inline-flex items-center gap-1 transition px-2 py-1 rounded-lg hover:bg-rose-500/10 cursor-pointer"
-                title="Supprimer cette baleine"
+              <ActionLockWrapper
+                :locked="!canOperate"
+                action-label="supprimer cette cible"
+                badge-position="none"
               >
-                <AppIcon name="trash" :size="13" />
-              </button>
+                <button
+                  type="button"
+                  @click="handleDelete(target.id, target.alias)"
+                  :disabled="!canOperate"
+                  class="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 text-xs inline-flex items-center gap-1 transition px-2 py-1 rounded-lg hover:bg-rose-500/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Supprimer cette baleine"
+                >
+                  <AppIcon :name="canOperate ? 'trash' : 'lock'" :size="13" />
+                </button>
+              </ActionLockWrapper>
             </div>
           </div>
         </div>
@@ -396,12 +482,19 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             </td>
 
             <td class="py-3 px-4 whitespace-nowrap">
-              <AppToggle
-                :model-value="target.enabled"
-                active-color="emerald"
-                size="sm"
-                @update:model-value="(val) => handleToggle(target.id, val)"
-              />
+              <ActionLockWrapper
+                :locked="!canOperate"
+                action-label="modifier le statut de cette cible"
+                badge-position="corner"
+              >
+                <AppToggle
+                  :model-value="target.enabled"
+                  :disabled="!canOperate"
+                  active-color="emerald"
+                  size="sm"
+                  @update:model-value="(val) => handleToggle(target.id, val)"
+                />
+              </ActionLockWrapper>
             </td>
 
             <td class="py-3 px-4 whitespace-nowrap">
@@ -473,22 +566,36 @@ async function handleDelete(id: string, alias: string): Promise<void> {
 
             <td class="py-3 px-4 sm:px-6 text-right whitespace-nowrap">
               <div class="inline-flex items-center justify-end gap-1">
-                <button
-                  type="button"
-                  @click="openEditModal(target)"
-                  class="text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 p-1.5 rounded-lg hover:bg-blue-500/10 transition cursor-pointer"
-                  title="Modifier"
+                <ActionLockWrapper
+                  :locked="!canOperate"
+                  action-label="modifier cette cible"
+                  badge-position="none"
                 >
-                  <AppIcon name="pencil" :size="14" />
-                </button>
-                <button
-                  type="button"
-                  @click="handleDelete(target.id, target.alias)"
-                  class="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-1.5 rounded-lg hover:bg-rose-500/10 transition cursor-pointer"
-                  title="Supprimer"
+                  <button
+                    type="button"
+                    @click="openEditModal(target)"
+                    :disabled="!canOperate"
+                    class="text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 p-1.5 rounded-lg hover:bg-blue-500/10 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Modifier"
+                  >
+                    <AppIcon :name="canOperate ? 'pencil' : 'lock'" :size="14" />
+                  </button>
+                </ActionLockWrapper>
+                <ActionLockWrapper
+                  :locked="!canOperate"
+                  action-label="supprimer cette cible"
+                  badge-position="none"
                 >
-                  <AppIcon name="trash" :size="14" />
-                </button>
+                  <button
+                    type="button"
+                    @click="handleDelete(target.id, target.alias)"
+                    :disabled="!canOperate"
+                    class="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-1.5 rounded-lg hover:bg-rose-500/10 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Supprimer"
+                  >
+                    <AppIcon :name="canOperate ? 'trash' : 'lock'" :size="14" />
+                  </button>
+                </ActionLockWrapper>
               </div>
             </td>
           </tr>
@@ -520,5 +627,18 @@ async function handleDelete(id: string, alias: string): Promise<void> {
 
     <!-- Modale Création / Édition -->
     <TargetFormModal v-if="isModalOpen" :target="editingTarget" @close="closeModal" />
+
+    <!-- Modale Confirmation Suppression -->
+    <AppConfirmModal
+      :open="targetPendingDelete !== null"
+      title="Arrêter le suivi de la cible"
+      :message="deleteConfirmMessage"
+      details="Les positions déjà ouvertes restent suivies jusqu'à résolution, mais aucun nouvel ordre ne sera répliqué."
+      confirm-label="Supprimer la cible"
+      tone="danger"
+      :loading="isDeletingTarget"
+      @confirm="confirmDeleteTarget"
+      @cancel="cancelDeleteTarget"
+    />
   </div>
 </template>

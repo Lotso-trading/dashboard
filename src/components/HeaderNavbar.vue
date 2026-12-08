@@ -4,9 +4,10 @@ import { usePortfolioMetrics } from "../composables/use-portfolio-metrics.ts";
 import { useAuthStore } from "../stores/use-auth.store.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
+import { useToastsStore } from "../stores/use-toasts.store.ts";
 import { formatCurrency, formatSignedCurrency } from "../utils/formatters.ts";
 import ThemeToggle from "./ThemeToggle.vue";
-import AppBadge from "./ui/AppBadge.vue";
+import AppBadge, { type BadgeVariant } from "./ui/AppBadge.vue";
 import AppContainer from "./ui/AppContainer.vue";
 import AppIcon from "./ui/AppIcon.vue";
 
@@ -21,6 +22,8 @@ interface TelemetryItem {
 const authStore = useAuthStore();
 const configStore = useConfigStore();
 const metricsStore = useMetricsStore();
+const toastsStore = useToastsStore();
+
 const {
     availableCashUsdc,
     botUsableCashUsdc,
@@ -36,6 +39,38 @@ const isBotCashConstrained = computed(
     () =>
         sanctuarizedProfitUsdc.value > 0 || botUsableCashUsdc.value < availableCashUsdc.value - 0.01
 );
+
+const roleBadgeVariant = computed<BadgeVariant>(() => {
+    switch (authStore.userRole) {
+        case "ADMIN":
+            return "brand";
+        case "OPERATOR":
+            return "info";
+        default:
+            return "neutral";
+    }
+});
+
+const userDisplayLabel = computed(() => {
+    const user = authStore.user;
+    if (!user) return "";
+    return user.displayName || user.username;
+});
+
+function navigateToAccount(): void {
+    if (typeof window !== "undefined") {
+        window.location.hash = "#account";
+    }
+}
+
+async function handleLogout(): Promise<void> {
+    await authStore.logout();
+    toastsStore.pushToast({
+        tone: "info",
+        title: "Déconnexion effectuée",
+        message: "Vous êtes revenu en mode consultation publique (lecture seule).",
+    });
+}
 
 const telemetryItems = computed<TelemetryItem[]>(() => {
     const items: TelemetryItem[] = [
@@ -145,18 +180,47 @@ const telemetryItems = computed<TelemetryItem[]>(() => {
           </template>
         </div>
 
-        <!-- Thème Toggle & Déconnexion -->
+        <!-- Thème Toggle & Compte / Connexion -->
         <div class="flex items-center gap-2 shrink-0">
           <ThemeToggle />
+
+          <template v-if="authStore.isAuthenticated && authStore.user">
+            <button
+              type="button"
+              @click="navigateToAccount"
+              title="Accéder à Mon Compte"
+              class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 hover:bg-slate-100 dark:bg-slate-900/60 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40"
+            >
+              <AppIcon name="user" :size="14" class="text-rose-500" />
+              <span class="hidden md:inline max-w-[110px] truncate font-semibold">
+                {{ userDisplayLabel }}
+              </span>
+              <AppBadge :variant="roleBadgeVariant" size="xs" rounded="md">
+                {{ authStore.user.role }}
+              </AppBadge>
+            </button>
+
+            <button
+              type="button"
+              @click="handleLogout"
+              title="Se déconnecter"
+              aria-label="Se déconnecter"
+              class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 hover:bg-slate-100 dark:bg-slate-900/60 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40"
+            >
+              <AppIcon name="log-out" :size="14" />
+              <span class="hidden sm:inline">Déconnexion</span>
+            </button>
+          </template>
+
           <button
-            v-if="authStore.isAuthenticated"
+            v-else
             type="button"
-            @click="authStore.logout()"
-            title="Se déconnecter"
-            class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 hover:bg-slate-100 dark:bg-slate-900/60 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer"
+            @click="authStore.openLoginModal()"
+            :title="authStore.setupRequired ? 'Configurer le compte administrateur' : 'Se connecter au terminal'"
+            class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50"
           >
-            <AppIcon name="log-out" :size="14" />
-            <span class="hidden sm:inline">Déconnexion</span>
+            <AppIcon :name="authStore.setupRequired ? 'key' : 'log-in'" :size="14" />
+            <span>{{ authStore.setupRequired ? "Setup Admin" : "Se connecter" }}</span>
           </button>
         </div>
       </div>

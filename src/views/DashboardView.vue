@@ -21,6 +21,7 @@ import TargetsFollowTable from "../components/TargetsFollowTable.vue";
 import AppBadge from "../components/ui/AppBadge.vue";
 import AppIcon, { type IconName } from "../components/ui/AppIcon.vue";
 import MarketChoiceBadge from "../components/ui/MarketChoiceBadge.vue";
+import { useAuthStore } from "../stores/use-auth.store.ts";
 import { useClosedJournalStore } from "../stores/use-closed-journal.store.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useLast24hSummaryStore } from "../stores/use-last-24h-summary.store.ts";
@@ -28,25 +29,35 @@ import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { usePositionsStore } from "../stores/use-positions.store.ts";
 import { useSystemStore } from "../stores/use-system.store.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
+import { useToastsStore } from "../stores/use-toasts.store.ts";
 import { useTradesStore } from "../stores/use-trades.store.ts";
 import { formatCurrency } from "../utils/formatters.ts";
 import { resolveMarketChoice } from "../utils/market-choice.ts";
+import {
+    canAccessTab,
+    type DashboardTab,
+    getTabHash,
+    getVisibleTabDefinitions,
+    type NavigationAuthContext,
+    parseHashToTab,
+    resolveTabNavigation,
+} from "../utils/navigation-permissions.ts";
 import { getTimeWindowSinceMs } from "../utils/positions-summary.ts";
 import ClosedPositionsJournalView from "./ClosedPositionsJournalView.vue";
 import PeriodSummaryView from "./PeriodSummaryView.vue";
 
-export type DashboardTab =
-    | "SYNTHESIS"
-    | "PERIOD_SUMMARY"
-    | "OVERVIEW"
-    | "TARGETS"
-    | "POSITIONS"
-    | "CLOSED_JOURNAL"
-    | "FEED"
-    | "RISK";
+export type { DashboardTab };
+
+const authStore = useAuthStore();
+const toastsStore = useToastsStore();
 
 const currentTab = ref<DashboardTab>("SYNTHESIS");
 const navRef = ref<HTMLElement | null>(null);
+
+const navAuthContext = computed<NavigationAuthContext>(() => ({
+    isAuthenticated: authStore.isAuthenticated,
+    role: authStore.userRole,
+}));
 
 function scrollActiveTabIntoView(): void {
     if (typeof document === "undefined") return;
@@ -64,54 +75,54 @@ function scrollActiveTabIntoView(): void {
     });
 }
 
-function setTab(tab: DashboardTab): void {
-    currentTab.value = tab;
-    updateHash(tab);
-    ensureOverviewDashboardLoaded();
-    scrollActiveTabIntoView();
-}
-
 function updateHash(tab: DashboardTab): void {
-    const map: Record<DashboardTab, string> = {
-        SYNTHESIS: "synthesis",
-        PERIOD_SUMMARY: "period-summary",
-        OVERVIEW: "overview",
-        TARGETS: "targets",
-        POSITIONS: "positions",
-        CLOSED_JOURNAL: "closed-journal",
-        FEED: "feed",
-        RISK: "risk",
-    };
-    const targetHash = `#${map[tab] || "synthesis"}`;
+    const targetHash = getTabHash(tab);
     if (typeof window !== "undefined" && window.location.hash !== targetHash) {
         window.location.hash = targetHash;
     }
 }
 
+function handleRedirectFeedback(reason: "unauthenticated" | "forbidden" | null): void {
+    if (reason === "unauthenticated") {
+        toastsStore.pushToast({
+            tone: "info",
+            title: "Connexion requise",
+            message: "Connectez-vous pour accéder à cette section protégée.",
+        });
+        authStore.openLoginModal();
+    } else if (reason === "forbidden") {
+        toastsStore.pushToast({
+            tone: "warning",
+            title: "Accès non autorisé",
+            message: "Votre rôle actuel ne permet pas d'accéder à cette section.",
+        });
+    }
+}
+
+function setTab(tab: DashboardTab): void {
+    const resolved = resolveTabNavigation(tab, navAuthContext.value);
+    currentTab.value = resolved.tab;
+    updateHash(resolved.tab);
+    if (resolved.redirected) {
+        handleRedirectFeedback(resolved.reason);
+    }
+    ensureOverviewDashboardLoaded();
+    scrollActiveTabIntoView();
+}
+
 function syncTabFromHash(shouldLazyFetch = true): void {
     if (typeof window === "undefined") return;
-    const hash = window.location.hash.toLowerCase();
-    if (
-        hash === "#closed-journal" ||
-        hash === "#closed" ||
-        hash === "#history" ||
-        hash === "#journal"
-    ) {
-        currentTab.value = "CLOSED_JOURNAL";
-    } else if (hash === "#period-summary" || hash === "#recap" || hash === "#calendar") {
-        currentTab.value = "PERIOD_SUMMARY";
-    } else if (hash === "#overview") {
-        currentTab.value = "OVERVIEW";
-    } else if (hash === "#targets") {
-        currentTab.value = "TARGETS";
-    } else if (hash === "#positions") {
-        currentTab.value = "POSITIONS";
-    } else if (hash === "#feed") {
-        currentTab.value = "FEED";
-    } else if (hash === "#risk") {
-        currentTab.value = "RISK";
-    } else if (hash === "#synthesis") {
-        currentTab.value = "SYNTHESIS";
+    const requested = parseHashToTab(window.location.hash);
+
+    if (authStore.isCheckingSession && !canAccessTab(requested, navAuthContext.value)) {
+        return;
+    }
+
+    const resolved = resolveTabNavigation(requested, navAuthContext.value);
+    currentTab.value = resolved.tab;
+    if (resolved.redirected) {
+        updateHash(resolved.tab);
+        handleRedirectFeedback(resolved.reason);
     }
     if (shouldLazyFetch) {
         ensureOverviewDashboardLoaded();
@@ -169,40 +180,20 @@ const tabs = computed<
         count?: number;
         brandCount?: boolean;
     }>
->(() => [
-    { id: "SYNTHESIS", label: "Synthèse", shortLabel: "Synthèse", icon: "gem" },
-    {
-        id: "PERIOD_SUMMARY",
-        label: "Bilans Périodiques",
-        shortLabel: "Bilans",
-        icon: "calendar-range",
-    },
-    { id: "OVERVIEW", label: "Cockpit", shortLabel: "Cockpit", icon: "bar-chart" },
-    {
-        id: "TARGETS",
-        label: "Radars & Cibles",
-        shortLabel: "Cibles",
-        icon: "target",
-        count: targetsStore.targets.length,
-        brandCount: true,
-    },
-    {
-        id: "POSITIONS",
-        label: "Positions Infiltrées",
-        shortLabel: "Positions",
-        icon: "layers",
-        count: positionsStore.positions.length,
-    },
-    {
-        id: "CLOSED_JOURNAL",
-        label: "Journal Clôturé",
-        shortLabel: "Clôturées",
-        icon: "scroll-text",
-        count: totalClosedCount.value,
-    },
-    { id: "FEED", label: "Journal Furtif", shortLabel: "Activité", icon: "zap" },
-    { id: "RISK", label: "Protocole & Risque", shortLabel: "Risque", icon: "settings" },
-]);
+>(() =>
+    getVisibleTabDefinitions(navAuthContext.value).map((def) => {
+        if (def.id === "TARGETS") {
+            return { ...def, count: targetsStore.targets.length, brandCount: true };
+        }
+        if (def.id === "POSITIONS") {
+            return { ...def, count: positionsStore.positions.length };
+        }
+        if (def.id === "CLOSED_JOURNAL") {
+            return { ...def, count: totalClosedCount.value };
+        }
+        return def;
+    })
+);
 
 function ensureOverviewDashboardLoaded(): void {
     if (
@@ -213,6 +204,20 @@ function ensureOverviewDashboardLoaded(): void {
         void metricsStore.fetchPerformanceDashboard();
     }
 }
+
+watch(
+    [() => authStore.isCheckingSession, () => authStore.isAuthenticated, () => authStore.userRole],
+    ([checking]) => {
+        if (checking) return;
+        if (!canAccessTab(currentTab.value, navAuthContext.value)) {
+            currentTab.value = "OVERVIEW";
+            updateHash("OVERVIEW");
+            ensureOverviewDashboardLoaded();
+            return;
+        }
+        syncTabFromHash(true);
+    }
+);
 
 onMounted(async () => {
     syncTabFromHash(false);
@@ -372,7 +377,7 @@ onBeforeUnmount(() => {
     <nav
       ref="navRef"
       aria-label="Navigation principale"
-      class="flex items-center gap-1 sm:gap-1.5 md:flex-wrap xl:flex-nowrap border-b border-slate-200 dark:border-slate-800 pb-2.5 overflow-x-auto md:overflow-visible snap-x snap-proximity scroll-smooth text-xs font-semibold transition-colors"
+      class="flex items-center gap-1 sm:gap-1.5 md:flex-wrap xl:flex-nowrap border-b border-slate-200 dark:border-slate-800 pb-2.5 overflow-x-auto md:overflow-visible xl:overflow-x-auto snap-x snap-proximity scroll-smooth text-xs font-semibold transition-colors"
     >
       <button
         v-for="tab in tabs"
@@ -381,7 +386,7 @@ onBeforeUnmount(() => {
         type="button"
         @click="setTab(tab.id)"
         :class="[
-          'snap-start px-2.5 sm:px-3 xl:px-3.5 py-1.5 sm:py-2 rounded-xl transition inline-flex items-center gap-1.5 sm:gap-2 shrink-0 cursor-pointer whitespace-nowrap',
+          'snap-start px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl transition inline-flex items-center gap-1.5 sm:gap-2 shrink-0 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40',
           currentTab === tab.id
             ? 'bg-rose-600/10 text-rose-600 dark:text-rose-400 border border-rose-500/30 font-bold'
             : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/40 border border-transparent',
@@ -544,6 +549,102 @@ onBeforeUnmount(() => {
     <!-- Vue Protocole & Risque -->
     <div v-else-if="currentTab === 'RISK'">
       <RiskSettingsPanel />
+    </div>
+
+    <!-- Onglets protégés V2 (emplacements intégrés pour Tasks 3 & 4) -->
+    <div
+      v-else-if="currentTab === 'ACCOUNT'"
+      class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-6 shadow-xs space-y-3"
+    >
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <AppIcon name="user" :size="18" class="text-rose-500" />
+          <h3 class="text-base font-bold text-slate-900 dark:text-white">
+            Mon Compte & Sécurité (2FA)
+          </h3>
+        </div>
+        <AppBadge variant="info" size="xs">{{ authStore.user?.role }}</AppBadge>
+      </div>
+      <p class="text-xs text-slate-500 dark:text-slate-400">
+        Connecté en tant que <strong class="font-mono">{{ authStore.user?.username }}</strong>. Les paramètres complets de profil, mot de passe, 2FA, sessions et notifications sont activés dans cette section.
+      </p>
+      <button
+        type="button"
+        @click="setTab('OVERVIEW')"
+        class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
+      >
+        <AppIcon name="arrow-left" :size="13" />
+        <span>Retour au Cockpit</span>
+      </button>
+    </div>
+
+    <div
+      v-else-if="currentTab === 'LOGS'"
+      class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-6 shadow-xs space-y-3"
+    >
+      <div class="flex items-center gap-2.5">
+        <AppIcon name="terminal" :size="18" class="text-rose-500" />
+        <h3 class="text-base font-bold text-slate-900 dark:text-white">
+          Journaux & Erreurs Système
+        </h3>
+      </div>
+      <p class="text-xs text-slate-500 dark:text-slate-400">
+        Console dédiée aux opérateurs et administrateurs pour suivre les logs temps réel et incidents.
+      </p>
+      <button
+        type="button"
+        @click="setTab('OVERVIEW')"
+        class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
+      >
+        <AppIcon name="arrow-left" :size="13" />
+        <span>Retour au Cockpit</span>
+      </button>
+    </div>
+
+    <div
+      v-else-if="currentTab === 'USERS'"
+      class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-6 shadow-xs space-y-3"
+    >
+      <div class="flex items-center gap-2.5">
+        <AppIcon name="users" :size="18" class="text-rose-500" />
+        <h3 class="text-base font-bold text-slate-900 dark:text-white">
+          Gestion des Utilisateurs (RBAC)
+        </h3>
+      </div>
+      <p class="text-xs text-slate-500 dark:text-slate-400">
+        Administration des comptes, rôles (ADMIN / OPERATOR / VIEWER) et réinitialisations 2FA.
+      </p>
+      <button
+        type="button"
+        @click="setTab('OVERVIEW')"
+        class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
+      >
+        <AppIcon name="arrow-left" :size="13" />
+        <span>Retour au Cockpit</span>
+      </button>
+    </div>
+
+    <div
+      v-else-if="currentTab === 'SYSTEM_CONFIG'"
+      class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-6 shadow-xs space-y-3"
+    >
+      <div class="flex items-center gap-2.5">
+        <AppIcon name="database" :size="18" class="text-rose-500" />
+        <h3 class="text-base font-bold text-slate-900 dark:text-white">
+          Configuration Système (BDD)
+        </h3>
+      </div>
+      <p class="text-xs text-slate-500 dark:text-slate-400">
+        Paramètres Polymarket, Polygon RPC, webhooks Discord et rétention des journaux stockés en base chiffrée.
+      </p>
+      <button
+        type="button"
+        @click="setTab('OVERVIEW')"
+        class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
+      >
+        <AppIcon name="arrow-left" :size="13" />
+        <span>Retour au Cockpit</span>
+      </button>
     </div>
   </div>
 </template>
