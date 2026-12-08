@@ -8,6 +8,7 @@ import {
     validateRiskConfigCoherence,
 } from "@lotso-trading/shared";
 import { computed, ref, watch } from "vue";
+import { usePermissions } from "../composables/use-permissions.ts";
 import {
     computeBotBudgetBreakdown,
     usePortfolioMetrics,
@@ -15,10 +16,13 @@ import {
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { usePositionsStore } from "../stores/use-positions.store.ts";
+import { useToastsStore } from "../stores/use-toasts.store.ts";
 import { formatCurrency } from "../utils/formatters.ts";
 import { RISK_PRESETS, type RiskPresetDefinition } from "../utils/risk-presets.ts";
 import TradeOrderSimulator from "./TradeOrderSimulator.vue";
+import ActionLockWrapper from "./ui/ActionLockWrapper.vue";
 import AppBadge from "./ui/AppBadge.vue";
+import AppConfirmModal from "./ui/AppConfirmModal.vue";
 import AppIcon from "./ui/AppIcon.vue";
 import AppPageHeader from "./ui/AppPageHeader.vue";
 import AppSegmentedFilter from "./ui/AppSegmentedFilter.vue";
@@ -29,6 +33,9 @@ import WalletAdjustmentModal from "./WalletAdjustmentModal.vue";
 const configStore = useConfigStore();
 const metricsStore = useMetricsStore();
 const positionsStore = usePositionsStore();
+const toastsStore = useToastsStore();
+const permissions = usePermissions();
+const { canOperate, canAdmin } = permissions;
 const {
     initialCapitalUsdc,
     totalInvestedUsdc,
@@ -42,6 +49,8 @@ const walletModalAction = ref<"DEPOSIT" | "WITHDRAW">("DEPOSIT");
 const uiMode = computed(() => configStore.uiMode);
 const showPriorityOrder = computed(() => configStore.showPriorityOrder);
 const isTogglingBot = ref(false);
+const isTogglingDryRun = ref(false);
+const showLiveConfirmModal = ref(false);
 
 const uiModeOptions = [
     { value: "SIMPLE" as const, label: "Essentiel", icon: "sparkles" as const },
@@ -231,6 +240,7 @@ const hasBlockingErrors = computed(() =>
 );
 
 function handleBudgetModeChange(enabled: boolean): void {
+    if (!permissions.requireAction("modifier les réglages de risque")) return;
     useAllocatedCap.value = enabled;
     if (enabled && maxAllocatedCapital.value <= 0) {
         maxAllocatedCapital.value = Math.round(metricsStore.metrics.initialCapitalUsdc || 500);
@@ -238,15 +248,18 @@ function handleBudgetModeChange(enabled: boolean): void {
 }
 
 function openWalletModal(action: "DEPOSIT" | "WITHDRAW"): void {
+    if (!permissions.requireAction("ajuster le capital virtuel")) return;
     walletModalAction.value = action;
     isWalletModalOpen.value = true;
 }
 
 function setReinvestmentPreset(percent: number): void {
+    if (!permissions.requireAction("modifier le réinvestissement des gains")) return;
     profitReinvestmentPercent.value = percent;
 }
 
 function applyProfilePreset(preset: RiskPresetDefinition): void {
+    if (!permissions.requireAction("appliquer un profil de risque")) return;
     const p = preset.patch;
     if (p.sizingMode !== undefined) sizingMode.value = p.sizingMode;
     if (p.balancePercentPerTrade !== undefined) {
@@ -279,19 +292,70 @@ function applyProfilePreset(preset: RiskPresetDefinition): void {
     if (p.sellExitStrategy !== undefined) sellExitStrategy.value = p.sellExitStrategy;
 }
 
+async function applyDryRunMode(nextDryRun: boolean): Promise<void> {
+    isTogglingDryRun.value = true;
+    try {
+        await configStore.updateConfig({ dryRun: nextDryRun });
+        toastsStore.pushToast({
+            tone: nextDryRun ? "info" : "warning",
+            title: nextDryRun ? "Mode Simu (BDD) activé" : "Mode Live (BDD) activé",
+            message: nextDryRun
+                ? "Les prochains trades seront simulés avec le portefeuille virtuel."
+                : "Attention : le moteur exécute désormais des ordres réels sur Polymarket.",
+        });
+    } catch (err: unknown) {
+        const msg =
+            err instanceof Error ? err.message : "Impossible de basculer le mode d'exécution.";
+        saveError.value = msg;
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Échec du changement de mode",
+            message: msg,
+        });
+    } finally {
+        isTogglingDryRun.value = false;
+    }
+}
+
+async function handleToggleDryRun(nextLiveEnabled: boolean): Promise<void> {
+    if (!permissions.requireAdmin("basculer le mode global Simu / Live")) return;
+    const nextDryRun = !nextLiveEnabled;
+    if (!nextDryRun) {
+        showLiveConfirmModal.value = true;
+        return;
+    }
+    await applyDryRunMode(true);
+}
+
+async function confirmSwitchToLive(): Promise<void> {
+    await applyDryRunMode(false);
+    showLiveConfirmModal.value = false;
+}
+
 async function handleToggleBotRunning(nextState: boolean): Promise<void> {
+    if (!permissions.requireAction("activer ou mettre en pause la copie")) return;
     isTogglingBot.value = true;
     try {
         await configStore.updateConfig({ isBotRunning: nextState });
+        toastsStore.pushToast({
+            tone: nextState ? "success" : "info",
+            title: nextState ? "Copie automatique activée" : "Copie automatique en pause",
+        });
     } catch (err: unknown) {
-        saveError.value =
-            err instanceof Error ? err.message : "Impossible de changer l'état du bot.";
+        const msg = err instanceof Error ? err.message : "Impossible de changer l'état du bot.";
+        saveError.value = msg;
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Erreur d'état du bot",
+            message: msg,
+        });
     } finally {
         isTogglingBot.value = false;
     }
 }
 
 async function handleSave(): Promise<void> {
+    if (!permissions.requireAction("enregistrer la configuration de risque")) return;
     saveError.value = "";
     saveSuccess.value = false;
 
@@ -332,12 +396,23 @@ async function handleSave(): Promise<void> {
             profitReinvestmentPercent: d.profitReinvestmentPercent,
         });
         saveSuccess.value = true;
+        toastsStore.pushToast({
+            tone: "success",
+            title: "Paramètres enregistrés",
+            message: "La configuration du risque a été diffusée au bot.",
+        });
         setTimeout(() => {
             saveSuccess.value = false;
         }, 3000);
     } catch (err: unknown) {
-        saveError.value =
+        const msg =
             err instanceof Error ? err.message : "Erreur lors de la sauvegarde des paramètres.";
+        saveError.value = msg;
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Erreur de sauvegarde",
+            message: msg,
+        });
     } finally {
         isSaving.value = false;
     }
@@ -353,8 +428,11 @@ async function handleSave(): Promise<void> {
       icon="settings"
     >
       <template #badges>
+        <AppBadge v-if="!canOperate" variant="neutral" size="sm" icon="lock">
+          Lecture seule
+        </AppBadge>
         <AppBadge :variant="serverDryRun ? 'warning' : 'success'" size="sm" :dot="true" :pulse="!serverDryRun">
-          {{ serverDryRun ? "Mode Simu (.env)" : "Mode Live (.env)" }}
+          {{ serverDryRun ? "Mode Simu (BDD)" : "Mode Live (BDD)" }}
         </AppBadge>
         <AppBadge :variant="isBotRunning ? 'success' : 'danger'" size="sm">
           {{ isBotRunning ? "Copie active" : "Copie en pause" }}
@@ -394,15 +472,21 @@ async function handleSave(): Promise<void> {
               }}
             </p>
           </div>
-          <AppToggle
-            :model-value="isBotRunning"
-            :disabled="isTogglingBot"
-            active-color="emerald"
-            @update:model-value="handleToggleBotRunning"
-          />
+          <ActionLockWrapper
+            :locked="!canOperate"
+            action-label="activer ou mettre en pause la copie automatique"
+            badge-position="corner"
+          >
+            <AppToggle
+              :model-value="isBotRunning"
+              :disabled="!canOperate || isTogglingBot"
+              active-color="emerald"
+              @update:model-value="handleToggleBotRunning"
+            />
+          </ActionLockWrapper>
         </div>
 
-        <!-- Mode Serveur Verrouillé (.env) -->
+        <!-- Mode global (BDD) éditable par ADMIN -->
         <div
           :class="[
             'p-3 rounded-xl border text-[11px] space-y-2',
@@ -415,13 +499,30 @@ async function handleSave(): Promise<void> {
             <span class="font-semibold flex items-center gap-1.5">
               <AppIcon :name="serverDryRun ? 'wallet' : 'shield'" :size="13" />
               <span>
-                Mode serveur : {{ serverDryRun ? "Simulation (DRY_RUN=true)" : "Live CLOB (DRY_RUN=false)" }}
+                Mode global (BDD) : {{ serverDryRun ? "Mode Simu (BDD)" : "Mode Live (BDD)" }}
               </span>
             </span>
-            <span class="text-[10px] font-mono opacity-80">Lecture seule</span>
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] font-mono opacity-80">ADMIN</span>
+              <ActionLockWrapper
+                :locked="!canAdmin"
+                :require-admin="true"
+                action-label="basculer le mode global Simu / Live"
+                badge-position="corner"
+              >
+                <AppToggle
+                  :model-value="!serverDryRun"
+                  :disabled="!canAdmin || isTogglingDryRun"
+                  active-color="emerald"
+                  size="sm"
+                  :title="serverDryRun ? 'Passer en Mode Live (BDD)' : 'Revenir en Mode Simu (BDD)'"
+                  @update:model-value="handleToggleDryRun"
+                />
+              </ActionLockWrapper>
+            </div>
           </div>
           <p class="text-[10px] opacity-90 leading-snug">
-            Piloté par la variable <code class="font-mono font-semibold">DRY_RUN</code> côté serveur pour éviter toute désynchronisation avec le moteur.
+            Piloté en base de données (stocké en BDD) et diffusé en temps réel au moteur. Seul un administrateur peut activer le mode Live.
           </p>
 
           <div v-if="serverDryRun" class="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/20">
@@ -430,22 +531,36 @@ async function handleSave(): Promise<void> {
               <strong class="font-mono">{{ formatCurrency(configStore.config?.simulatedBalanceUsdc ?? 1000) }}</strong>
             </span>
             <div class="flex items-center gap-1.5">
-              <button
-                type="button"
-                @click="openWalletModal('DEPOSIT')"
-                class="px-2.5 py-1 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-700 dark:text-emerald-300 font-semibold transition inline-flex items-center gap-1 cursor-pointer"
+              <ActionLockWrapper
+                :locked="!canOperate"
+                action-label="déposer des fonds virtuels"
+                badge-position="corner"
               >
-                <AppIcon name="plus" :size="11" />
-                <span>Dépôt</span>
-              </button>
-              <button
-                type="button"
-                @click="openWalletModal('WITHDRAW')"
-                class="px-2.5 py-1 rounded-lg bg-white/70 dark:bg-slate-900 hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold transition inline-flex items-center gap-1 cursor-pointer"
+                <button
+                  type="button"
+                  @click="openWalletModal('DEPOSIT')"
+                  :disabled="!canOperate"
+                  class="px-2.5 py-1 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-700 dark:text-emerald-300 font-semibold transition inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <AppIcon :name="canOperate ? 'plus' : 'lock'" :size="11" />
+                  <span>Dépôt</span>
+                </button>
+              </ActionLockWrapper>
+              <ActionLockWrapper
+                :locked="!canOperate"
+                action-label="retirer des fonds virtuels"
+                badge-position="corner"
               >
-                <AppIcon name="minus" :size="11" />
-                <span>Retrait</span>
-              </button>
+                <button
+                  type="button"
+                  @click="openWalletModal('WITHDRAW')"
+                  :disabled="!canOperate"
+                  class="px-2.5 py-1 rounded-lg bg-white/70 dark:bg-slate-900 hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold transition inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <AppIcon :name="canOperate ? 'minus' : 'lock'" :size="11" />
+                  <span>Retrait</span>
+                </button>
+              </ActionLockWrapper>
             </div>
           </div>
         </div>
@@ -466,21 +581,29 @@ async function handleSave(): Promise<void> {
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
-          <button
+          <ActionLockWrapper
             v-for="preset in RISK_PRESETS"
             :key="preset.id"
-            type="button"
-            @click="applyProfilePreset(preset)"
-            class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0B0E14] hover:border-blue-500/50 text-left transition cursor-pointer space-y-1.5"
+            :locked="!canOperate"
+            :inline="false"
+            :action-label="`appliquer le profil ${preset.name}`"
+            badge-position="corner"
           >
-            <div class="flex items-center justify-between gap-1">
-              <span class="text-xs font-bold text-slate-900 dark:text-white">{{ preset.name }}</span>
-              <AppBadge :variant="preset.variant" size="xs">{{ preset.badge }}</AppBadge>
-            </div>
-            <p class="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
-              {{ preset.description }}
-            </p>
-          </button>
+            <button
+              type="button"
+              @click="applyProfilePreset(preset)"
+              :disabled="!canOperate"
+              class="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0B0E14] hover:border-blue-500/50 text-left transition cursor-pointer space-y-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs font-bold text-slate-900 dark:text-white">{{ preset.name }}</span>
+                <AppBadge :variant="preset.variant" size="xs">{{ preset.badge }}</AppBadge>
+              </div>
+              <p class="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                {{ preset.description }}
+              </p>
+            </button>
+          </ActionLockWrapper>
         </div>
       </div>
     </div>
@@ -508,6 +631,7 @@ async function handleSave(): Promise<void> {
     <form @submit.prevent="handleSave" class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
       <!-- COLONNE GAUCHE : Formulaire Structuré -->
       <div class="lg:col-span-8 space-y-4 sm:space-y-5">
+        <fieldset :disabled="!canOperate" class="space-y-4 sm:space-y-5 min-w-0 disabled:opacity-80">
         <!-- CARTE 1 : Stratégie de Taille d'Ordre -->
         <section
           class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4"
@@ -1276,6 +1400,7 @@ async function handleSave(): Promise<void> {
             </div>
           </div>
         </section>
+        </fieldset>
 
         <!-- Encart Pédagogique : Ordre de priorité des règles -->
         <section
@@ -1338,25 +1463,41 @@ async function handleSave(): Promise<void> {
           </div>
 
           <div class="flex flex-col gap-2">
-            <button
-              type="submit"
-              :disabled="isSaving || !hasUnsavedChanges || hasBlockingErrors"
-              class="w-full px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition disabled:opacity-40 disabled:cursor-not-allowed shadow-sm cursor-pointer inline-flex items-center justify-center gap-2"
+            <ActionLockWrapper
+              :locked="!canOperate"
+              :inline="false"
+              action-label="sauvegarder les paramètres de risque"
+              badge-position="corner"
             >
-              <AppIcon v-if="isSaving" name="refresh-cw" :size="14" class="animate-spin" />
-              <AppIcon v-else name="check" :size="14" />
-              <span>{{ isSaving ? "Sauvegarde..." : "Sauvegarder les paramètres" }}</span>
-            </button>
+              <button
+                type="submit"
+                :disabled="!canOperate || isSaving || !hasUnsavedChanges || hasBlockingErrors"
+                class="w-full px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition disabled:opacity-40 disabled:cursor-not-allowed shadow-sm cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <AppIcon v-if="!canOperate" name="lock" :size="14" />
+                <AppIcon v-else-if="isSaving" name="refresh-cw" :size="14" class="animate-spin" />
+                <AppIcon v-else name="check" :size="14" />
+                <span>{{ isSaving ? "Sauvegarde..." : "Sauvegarder les paramètres" }}</span>
+              </button>
+            </ActionLockWrapper>
 
-            <button
+            <ActionLockWrapper
               v-if="hasUnsavedChanges"
-              type="button"
-              @click="syncFormFromStore"
-              class="w-full px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition cursor-pointer inline-flex items-center justify-center gap-1.5"
+              :locked="!canOperate"
+              :inline="false"
+              action-label="annuler les modifications"
+              badge-position="none"
             >
-              <AppIcon name="rotate-ccw" :size="13" />
-              <span>Annuler les modifications</span>
-            </button>
+              <button
+                type="button"
+                @click="syncFormFromStore"
+                :disabled="!canOperate"
+                class="w-full px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <AppIcon name="rotate-ccw" :size="13" />
+                <span>Annuler les modifications</span>
+              </button>
+            </ActionLockWrapper>
           </div>
         </div>
       </aside>
@@ -1366,6 +1507,19 @@ async function handleSave(): Promise<void> {
       v-if="isWalletModalOpen"
       :initial-action="walletModalAction"
       @close="isWalletModalOpen = false"
+    />
+
+    <AppConfirmModal
+      :open="showLiveConfirmModal"
+      title="Passer le bot en Mode Live (BDD) ?"
+      subtitle="Action critique — Capital réel engagé"
+      message="Vous êtes sur le point de désactiver la simulation et de basculer le moteur en exécution réelle (Live CLOB) sur Polymarket."
+      details="Assurez-vous que votre clé Polymarket, vos approbations USDC, vos plafonds par ordre et votre réserve de cash minimale sont correctement configurés."
+      confirm-label="Activer le Mode Live"
+      tone="danger"
+      :loading="isTogglingDryRun"
+      @confirm="confirmSwitchToLive"
+      @cancel="showLiveConfirmModal = false"
     />
   </div>
 </template>

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { usePermissions } from "../composables/use-permissions.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
+import { useToastsStore } from "../stores/use-toasts.store.ts";
 import { formatCurrency } from "../utils/formatters.ts";
 import AppBadge from "./ui/AppBadge.vue";
 import AppIcon from "./ui/AppIcon.vue";
@@ -23,6 +25,9 @@ const emit = defineEmits<{
 
 const configStore = useConfigStore();
 const metricsStore = useMetricsStore();
+const toastsStore = useToastsStore();
+const permissions = usePermissions();
+const { canOperate } = permissions;
 
 const activeAction = ref<"DEPOSIT" | "WITHDRAW">(props.initialAction);
 const amount = ref<number | undefined>(100);
@@ -59,6 +64,7 @@ function selectMaxWithdraw(): void {
 }
 
 async function handleSubmit(): Promise<void> {
+    if (!permissions.requireAction("ajuster le portefeuille virtuel")) return;
     errorMessage.value = "";
     successMessage.value = "";
 
@@ -84,6 +90,11 @@ async function handleSubmit(): Promise<void> {
         }
 
         await metricsStore.fetchMetrics();
+        toastsStore.pushToast({
+            tone: "success",
+            title: activeAction.value === "DEPOSIT" ? "Dépôt effectué" : "Retrait effectué",
+            message: successMessage.value,
+        });
         emit("success", { action: activeAction.value, amount: val });
 
         setTimeout(() => {
@@ -272,9 +283,9 @@ async function handleSubmit(): Promise<void> {
 
         <button
           type="submit"
-          :disabled="isSubmitting || isWithdrawInvalid"
+          :disabled="!canOperate || isSubmitting || isWithdrawInvalid"
           :class="[
-            'px-5 py-2 rounded-xl text-xs font-semibold text-white transition disabled:opacity-50 shadow-sm cursor-pointer flex items-center gap-2',
+            'px-5 py-2 rounded-xl text-xs font-semibold text-white transition disabled:opacity-50 disabled:cursor-not-allowed shadow-sm cursor-pointer flex items-center gap-2',
             activeAction === 'DEPOSIT'
               ? 'bg-emerald-600 hover:bg-emerald-500'
               : 'bg-rose-600 hover:bg-rose-500',

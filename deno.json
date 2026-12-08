@@ -1,23 +1,21 @@
 {
     "name": "@lotso-trading/dashboard",
     "version": "1.0.0",
-    "build": "11",
+    "build": "12",
     "exports": "./src/main.ts",
     "imports": {
-        "@lotso-trading/shared": "npm:@lotso-trading/shared@1.1.0",
+        "@lotso-trading/shared": "npm:@lotso-trading/shared@1.2.0",
         "vue": "npm:vue@^3.5.47",
         "pinia": "npm:pinia@^4.1.0",
         "lucide-vue-next": "npm:lucide-vue-next@^1.0.0",
+        "qrcode": "npm:qrcode@^1.5.4",
+        "@types/qrcode": "npm:@types/qrcode@^1.5.6",
         "@vitejs/plugin-vue": "npm:@vitejs/plugin-vue@^6.1.1",
-        "vite": "npm:vite@^8.4.1",
+        "vite": "npm:vite@^8.4.2",
         "zod": "npm:zod@^4.6.7"
     },
     "compilerOptions": {
-        "lib": [
-            "dom",
-            "dom.iterable",
-            "esnext"
-        ],
+        "lib": ["dom", "dom.iterable", "esnext"],
         "strict": true,
         "noImplicitAny": true,
         "strictNullChecks": true,
