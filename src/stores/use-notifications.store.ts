@@ -142,7 +142,10 @@ export const useNotificationsStore = defineStore("notifications", () => {
             }
         } catch (err: unknown) {
             if (existing && wasUnread) {
-                items.value[existingIndex] = existing;
+                const rollbackIdx = items.value.findIndex((item) => item.id === id);
+                if (rollbackIdx !== -1) {
+                    items.value[rollbackIdx] = existing;
+                }
                 unreadCount.value += 1;
             }
             error.value =

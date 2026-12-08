@@ -1,6 +1,12 @@
 /// <reference lib="deno.ns" />
 
-import { assertEquals, assertExists, assertMatch, assertNotMatch } from "jsr:@std/assert";
+import {
+    assertEquals,
+    assertExists,
+    assertMatch,
+    assertNotMatch,
+    assertRejects,
+} from "jsr:@std/assert";
 import type {
     NotificationPreferences,
     SystemLogEntry,
@@ -253,6 +259,51 @@ Deno.test("useNotificationsStore - bloque le fetch pour les invités, dédupliqu
     }
 });
 
+Deno.test("useNotificationsStore.markRead - rollback retrouve le bon index si une notif WS est ajoutée pendant le PATCH", async () => {
+    setActivePinia(createPinia());
+    const authStore = useAuthStore();
+    const notificationsStore = useNotificationsStore();
+    const originalFetch = globalThis.fetch;
+
+    authStore.isAuthenticated = true;
+    authStore.setUserProfile(createSampleUser());
+    notificationsStore.items = [
+        createSampleNotification({ id: "n-target", isRead: false, title: "Cible" }),
+        createSampleNotification({ id: "n-older", isRead: true, title: "Ancienne" }),
+    ];
+    notificationsStore.total = 2;
+    notificationsStore.unreadCount = 1;
+
+    try {
+        globalThis.fetch = (() => {
+            // Simule l'arrivée d'une nouvelle notification WS pendant que le PATCH est en vol
+            notificationsStore.prependLiveNotification(
+                createSampleNotification({ id: "n-live", isRead: false, title: "Live WS" })
+            );
+            return Promise.resolve(
+                new Response(
+                    JSON.stringify({
+                        success: false,
+                        error: { code: "InternalServerError", message: "Erreur réseau" },
+                    }),
+                    { status: 500, headers: { "Content-Type": "application/json" } }
+                )
+            );
+        }) as typeof fetch;
+
+        await assertRejects(() => notificationsStore.markRead("n-target"));
+
+        // n-live en index 0 ne doit pas être écrasée ; n-target en index 1 retrouve isRead=false
+        assertEquals(notificationsStore.items[0]?.id, "n-live");
+        assertEquals(notificationsStore.items[0]?.isRead, false);
+        assertEquals(notificationsStore.items[1]?.id, "n-target");
+        assertEquals(notificationsStore.items[1]?.isRead, false);
+        assertEquals(notificationsStore.unreadCount, 2);
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
+
 Deno.test("shouldTriggerBrowserNotification & useWebNotifications - respecte onlyWhenTabHidden, filtres et Notification API", async () => {
     const basePrefs = createSamplePrefs();
     const buyNotif = createSampleNotification({
@@ -361,12 +412,39 @@ Deno.test("shouldTriggerBrowserNotification & useWebNotifications - respecte onl
     authStore.setUserProfile(createSampleUser());
 
     const originalNotification = (globalThis as unknown as { Notification?: unknown }).Notification;
+    const originalAudioContext = (globalThis as unknown as { AudioContext?: unknown }).AudioContext;
+    let audioContextCalls = 0;
     const createdNotifications: Array<{
         title: string;
         options?: NotificationOptions;
         onclick: (() => void) | null;
         closed: boolean;
     }> = [];
+
+    class MockAudioContext {
+        currentTime = 0;
+        destination = {};
+        constructor() {
+            audioContextCalls++;
+        }
+        createOscillator() {
+            return {
+                type: "sine",
+                frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+                connect() {},
+                start() {},
+                stop() {},
+                onended: null as (() => void) | null,
+            };
+        }
+        createGain() {
+            return {
+                gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+                connect() {},
+            };
+        }
+        async close() {}
+    }
 
     class MockBrowserNotification {
         static permission: NotificationPermission = "default";
@@ -391,9 +469,20 @@ Deno.test("shouldTriggerBrowserNotification & useWebNotifications - respecte onl
 
     try {
         (globalThis as unknown as { Notification: unknown }).Notification = MockBrowserNotification;
+        (globalThis as unknown as { AudioContext: unknown }).AudioContext = MockAudioContext;
         const webNotifs = useWebNotifications();
 
+        // Permission non accordée + soundEnabled=true : aucun son ne doit être joué
+        authStore.setUserProfile(
+            createSampleUser({
+                notificationPreferences: createSamplePrefs({ soundEnabled: true }),
+            })
+        );
         assertEquals(webNotifs.permission.value, "default");
+        const blockedPermission = webNotifs.notifyIfEligible(buyNotif, { isTabHidden: true });
+        assertEquals(blockedPermission, false);
+        assertEquals(audioContextCalls, 0);
+
         const requested = await webNotifs.requestPermission();
         assertEquals(requested, "granted");
         assertEquals(webNotifs.permission.value, "granted");
@@ -402,8 +491,9 @@ Deno.test("shouldTriggerBrowserNotification & useWebNotifications - respecte onl
         const blockedVisible = webNotifs.notifyIfEligible(buyNotif, { isTabHidden: false });
         assertEquals(blockedVisible, false);
         assertEquals(createdNotifications.length, 0);
+        assertEquals(audioContextCalls, 0);
 
-        // Déclenchée si onglet caché et clic focalise/marque lu
+        // Déclenchée si onglet caché et clic focalise/marque lu (+ son joué uniquement à l'envoi)
         let clickedId: string | null = null;
         const triggered = webNotifs.notifyIfEligible(buyNotif, {
             isTabHidden: true,
@@ -413,6 +503,7 @@ Deno.test("shouldTriggerBrowserNotification & useWebNotifications - respecte onl
         });
         assertEquals(triggered, true);
         assertEquals(createdNotifications.length, 1);
+        assertEquals(audioContextCalls, 1);
         assertEquals(createdNotifications[0]?.title, buyNotif.title);
         createdNotifications[0]?.onclick?.();
         assertEquals(clickedId, "b-1");
@@ -423,6 +514,12 @@ Deno.test("shouldTriggerBrowserNotification & useWebNotifications - respecte onl
         } else {
             (globalThis as unknown as { Notification: unknown }).Notification =
                 originalNotification;
+        }
+        if (originalAudioContext === undefined) {
+            delete (globalThis as unknown as { AudioContext?: unknown }).AudioContext;
+        } else {
+            (globalThis as unknown as { AudioContext: unknown }).AudioContext =
+                originalAudioContext;
         }
     }
 });
@@ -709,11 +806,15 @@ Deno.test("Audit Task 4 - NotificationBellMenu, LogsErrorsView, TargetFormModal,
     assertMatch(logsVue, /:require-admin="true"/);
     assertMatch(logsVue, /AppConfirmModal/);
 
-    // TargetFormModal & TargetsFollowTable : 4 onglets, simulationMode, webhook secret, toggle Simu ON/OFF protégé
+    // TargetFormModal & TargetsFollowTable : novalidate, 4 onglets + tabpanels, simulationMode, webhook secret, toggle Simu ON/OFF protégé
+    assertMatch(targetModalVue, /<form[^>]*\bnovalidate\b/);
+    assertMatch(targetModalVue, /role="tabpanel"/);
     assertMatch(targetModalVue, /simulationMode/);
     assertMatch(targetModalVue, /maxSlippagePercent/);
     assertMatch(targetModalVue, /buyCooldownSeconds/);
     assertMatch(targetModalVue, /Laisser vide pour conserver/);
+    assertMatch(bellVue, /name="bell"/);
+    assertNotMatch(bellVue, /:name="notificationsStore\.hasUnread \? 'bell' : 'bell'"/);
     assertMatch(targetsTableVue, /SIMU ON/);
     assertMatch(targetsTableVue, /simulationMode/);
     assertMatch(targetsTableVue, /AppConfirmModal/);

@@ -170,7 +170,7 @@ onBeforeUnmount(() => {
       class="relative p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 hover:bg-slate-100 dark:bg-slate-900/60 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40"
     >
       <AppIcon
-        :name="notificationsStore.hasUnread ? 'bell' : 'bell'"
+        name="bell"
         :size="15"
         :class="notificationsStore.hasUnread ? 'text-rose-500' : 'text-slate-500 dark:text-slate-300'"
       />

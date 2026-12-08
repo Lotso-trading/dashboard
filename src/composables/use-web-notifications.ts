@@ -160,10 +160,6 @@ export function useWebNotifications() {
             return false;
         }
 
-        if (prefs?.soundEnabled) {
-            playSubtleNotificationChime();
-        }
-
         if (typeof Notification === "undefined" || Notification.permission !== "granted") {
             refreshPermission();
             return false;
@@ -185,6 +181,9 @@ export function useWebNotifications() {
                 options.onClick?.(notification);
                 browserNotif.close?.();
             };
+            if (prefs?.soundEnabled) {
+                playSubtleNotificationChime();
+            }
             return true;
         } catch {
             return false;

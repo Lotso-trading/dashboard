@@ -159,7 +159,7 @@ async function handleSubmit(): Promise<void> {
     max-width-class="max-w-3xl"
     @close="emit('close')"
   >
-    <form @submit.prevent="handleSubmit" class="space-y-4">
+    <form @submit.prevent="handleSubmit" novalidate class="space-y-4">
       <div
         v-if="errorMessage"
         role="alert"
@@ -177,10 +177,12 @@ async function handleSubmit(): Promise<void> {
       >
         <button
           v-for="tab in TABS"
+          :id="`target-tab-${tab.id}`"
           :key="tab.id"
           type="button"
           role="tab"
           :aria-selected="activeTab === tab.id"
+          :aria-controls="`target-panel-${tab.id}`"
           @click="activeTab = tab.id"
           :class="[
             'flex-1 min-w-[130px] px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer',
@@ -197,6 +199,9 @@ async function handleSubmit(): Promise<void> {
       <!-- ONGLET 1 : Identité & Simu -->
       <div
         v-show="activeTab === 'IDENTITY'"
+        id="target-panel-IDENTITY"
+        role="tabpanel"
+        aria-labelledby="target-tab-IDENTITY"
         class="p-4 rounded-xl bg-slate-50/70 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 space-y-4"
       >
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -318,6 +323,9 @@ async function handleSubmit(): Promise<void> {
       <!-- ONGLET 2 : Copie & Sizing -->
       <div
         v-show="activeTab === 'SIZING'"
+        id="target-panel-SIZING"
+        role="tabpanel"
+        aria-labelledby="target-tab-SIZING"
         class="p-4 rounded-xl bg-slate-50/70 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 space-y-3.5"
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -453,6 +461,9 @@ async function handleSubmit(): Promise<void> {
       <!-- ONGLET 3 : Risque & Sortie -->
       <div
         v-show="activeTab === 'RISK_EXIT'"
+        id="target-panel-RISK_EXIT"
+        role="tabpanel"
+        aria-labelledby="target-tab-RISK_EXIT"
         class="p-4 rounded-xl bg-slate-50/70 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 space-y-3.5"
       >
         <div class="text-xs font-bold text-slate-900 dark:text-white">
@@ -666,6 +677,9 @@ async function handleSubmit(): Promise<void> {
       <!-- ONGLET 4 : Notifications -->
       <div
         v-show="activeTab === 'NOTIFICATIONS'"
+        id="target-panel-NOTIFICATIONS"
+        role="tabpanel"
+        aria-labelledby="target-tab-NOTIFICATIONS"
         class="p-4 rounded-xl bg-slate-50/70 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 space-y-4"
       >
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
