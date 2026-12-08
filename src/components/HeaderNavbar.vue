@@ -6,6 +6,7 @@ import { useConfigStore } from "../stores/use-config.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { useToastsStore } from "../stores/use-toasts.store.ts";
 import { formatCurrency, formatSignedCurrency } from "../utils/formatters.ts";
+import NotificationBellMenu from "./NotificationBellMenu.vue";
 import ThemeToggle from "./ThemeToggle.vue";
 import AppBadge, { type BadgeVariant } from "./ui/AppBadge.vue";
 import AppContainer from "./ui/AppContainer.vue";
@@ -185,6 +186,8 @@ const telemetryItems = computed<TelemetryItem[]>(() => {
           <ThemeToggle />
 
           <template v-if="authStore.isAuthenticated && authStore.user">
+            <NotificationBellMenu />
+
             <button
               type="button"
               @click="navigateToAccount"

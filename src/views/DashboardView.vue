@@ -21,11 +21,15 @@ import TargetsFollowTable from "../components/TargetsFollowTable.vue";
 import AppBadge from "../components/ui/AppBadge.vue";
 import AppIcon, { type IconName } from "../components/ui/AppIcon.vue";
 import MarketChoiceBadge from "../components/ui/MarketChoiceBadge.vue";
+import { usePermissions } from "../composables/use-permissions.ts";
+import { useWebNotifications } from "../composables/use-web-notifications.ts";
 import { useAuthStore } from "../stores/use-auth.store.ts";
 import { useClosedJournalStore } from "../stores/use-closed-journal.store.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useLast24hSummaryStore } from "../stores/use-last-24h-summary.store.ts";
+import { useLogsStore } from "../stores/use-logs.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
+import { useNotificationsStore } from "../stores/use-notifications.store.ts";
 import { usePositionsStore } from "../stores/use-positions.store.ts";
 import { useSystemStore } from "../stores/use-system.store.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
@@ -45,6 +49,7 @@ import {
 import { getTimeWindowSinceMs } from "../utils/positions-summary.ts";
 import AccountSettingsView from "./AccountSettingsView.vue";
 import ClosedPositionsJournalView from "./ClosedPositionsJournalView.vue";
+import LogsErrorsView from "./LogsErrorsView.vue";
 import PeriodSummaryView from "./PeriodSummaryView.vue";
 import SystemConfigView from "./SystemConfigView.vue";
 import UsersAdminView from "./UsersAdminView.vue";
@@ -53,6 +58,8 @@ export type { DashboardTab };
 
 const authStore = useAuthStore();
 const toastsStore = useToastsStore();
+const permissions = usePermissions();
+const webNotifications = useWebNotifications();
 
 const currentTab = ref<DashboardTab>("SYNTHESIS");
 const navRef = ref<HTMLElement | null>(null);
@@ -145,6 +152,8 @@ const configStore = useConfigStore();
 const last24hStore = useLast24hSummaryStore();
 const closedJournalStore = useClosedJournalStore();
 const systemStore = useSystemStore();
+const notificationsStore = useNotificationsStore();
+const logsStore = useLogsStore();
 const wsUnsubscribers: Array<() => void> = [];
 
 function syncWsSubscription(): void {
@@ -207,6 +216,19 @@ function ensureOverviewDashboardLoaded(): void {
         void metricsStore.fetchPerformanceDashboard();
     }
 }
+
+watch(
+    () => authStore.isAuthenticated,
+    (authenticated) => {
+        if (authenticated) {
+            webNotifications.refreshPermission();
+            void notificationsStore.fetchNotifications();
+        } else {
+            notificationsStore.clearNotifications();
+            logsStore.clearLogs();
+        }
+    }
+);
 
 watch(
     [() => authStore.isCheckingSession, () => authStore.isAuthenticated, () => authStore.userRole],
@@ -314,6 +336,21 @@ onMounted(async () => {
                 void metricsStore.fetchPerformanceDashboard(true);
             }
         }),
+        wsClient.onNotificationCreated((notification) => {
+            if (!authStore.isAuthenticated) return;
+            const added = notificationsStore.prependLiveNotification(notification);
+            if (added) {
+                webNotifications.notifyIfEligible(notification, {
+                    onClick: (clicked) => {
+                        void notificationsStore.markRead(clicked.id);
+                    },
+                });
+            }
+        }),
+        wsClient.onLogCreated((entry) => {
+            if (!permissions.canViewLogs.value || logsStore.streamPaused) return;
+            logsStore.prependLiveLog(entry, { isAdmin: permissions.canAdmin.value });
+        }),
         wsClient.on("connected", () => {
             syncWsSubscription();
             if (!hasInitialized) return;
@@ -325,6 +362,12 @@ onMounted(async () => {
                 targetsStore.fetchTargets(),
                 configStore.fetchConfig(),
             ];
+            if (authStore.isAuthenticated) {
+                resyncTasks.push(notificationsStore.fetchNotifications());
+            }
+            if (currentTab.value === "LOGS" && permissions.canViewLogs.value) {
+                resyncTasks.push(logsStore.refreshAll());
+            }
             if (currentTab.value === "OVERVIEW") {
                 resyncTasks.push(metricsStore.fetchPerformanceDashboard(true));
             }
@@ -354,6 +397,9 @@ onMounted(async () => {
         tradesStore.loadPage(1),
         configStore.fetchConfig(),
     ];
+    if (authStore.isAuthenticated) {
+        initialFetches.push(notificationsStore.fetchNotifications());
+    }
     if (currentTab.value === "OVERVIEW") {
         initialFetches.push(metricsStore.fetchPerformanceDashboard());
     }
@@ -559,27 +605,8 @@ onBeforeUnmount(() => {
       <AccountSettingsView />
     </div>
 
-    <div
-      v-else-if="currentTab === 'LOGS'"
-      class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-6 shadow-xs space-y-3"
-    >
-      <div class="flex items-center gap-2.5">
-        <AppIcon name="terminal" :size="18" class="text-rose-500" />
-        <h3 class="text-base font-bold text-slate-900 dark:text-white">
-          Journaux & Erreurs Système
-        </h3>
-      </div>
-      <p class="text-xs text-slate-500 dark:text-slate-400">
-        Console dédiée aux opérateurs et administrateurs pour suivre les logs temps réel et incidents.
-      </p>
-      <button
-        type="button"
-        @click="setTab('OVERVIEW')"
-        class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
-      >
-        <AppIcon name="arrow-left" :size="13" />
-        <span>Retour au Cockpit</span>
-      </button>
+    <div v-else-if="currentTab === 'LOGS'">
+      <LogsErrorsView />
     </div>
 
     <div v-else-if="currentTab === 'USERS'">
