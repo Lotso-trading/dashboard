@@ -43,8 +43,11 @@ import {
     resolveTabNavigation,
 } from "../utils/navigation-permissions.ts";
 import { getTimeWindowSinceMs } from "../utils/positions-summary.ts";
+import AccountSettingsView from "./AccountSettingsView.vue";
 import ClosedPositionsJournalView from "./ClosedPositionsJournalView.vue";
 import PeriodSummaryView from "./PeriodSummaryView.vue";
+import SystemConfigView from "./SystemConfigView.vue";
+import UsersAdminView from "./UsersAdminView.vue";
 
 export type { DashboardTab };
 
@@ -551,31 +554,9 @@ onBeforeUnmount(() => {
       <RiskSettingsPanel />
     </div>
 
-    <!-- Onglets protégés V2 (emplacements intégrés pour Tasks 3 & 4) -->
-    <div
-      v-else-if="currentTab === 'ACCOUNT'"
-      class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-6 shadow-xs space-y-3"
-    >
-      <div class="flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5">
-          <AppIcon name="user" :size="18" class="text-rose-500" />
-          <h3 class="text-base font-bold text-slate-900 dark:text-white">
-            Mon Compte & Sécurité (2FA)
-          </h3>
-        </div>
-        <AppBadge variant="info" size="xs">{{ authStore.user?.role }}</AppBadge>
-      </div>
-      <p class="text-xs text-slate-500 dark:text-slate-400">
-        Connecté en tant que <strong class="font-mono">{{ authStore.user?.username }}</strong>. Les paramètres complets de profil, mot de passe, 2FA, sessions et notifications sont activés dans cette section.
-      </p>
-      <button
-        type="button"
-        @click="setTab('OVERVIEW')"
-        class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
-      >
-        <AppIcon name="arrow-left" :size="13" />
-        <span>Retour au Cockpit</span>
-      </button>
+    <!-- Onglets protégés V2 -->
+    <div v-else-if="currentTab === 'ACCOUNT'">
+      <AccountSettingsView />
     </div>
 
     <div
@@ -601,50 +582,12 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div
-      v-else-if="currentTab === 'USERS'"
-      class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-6 shadow-xs space-y-3"
-    >
-      <div class="flex items-center gap-2.5">
-        <AppIcon name="users" :size="18" class="text-rose-500" />
-        <h3 class="text-base font-bold text-slate-900 dark:text-white">
-          Gestion des Utilisateurs (RBAC)
-        </h3>
-      </div>
-      <p class="text-xs text-slate-500 dark:text-slate-400">
-        Administration des comptes, rôles (ADMIN / OPERATOR / VIEWER) et réinitialisations 2FA.
-      </p>
-      <button
-        type="button"
-        @click="setTab('OVERVIEW')"
-        class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
-      >
-        <AppIcon name="arrow-left" :size="13" />
-        <span>Retour au Cockpit</span>
-      </button>
+    <div v-else-if="currentTab === 'USERS'">
+      <UsersAdminView />
     </div>
 
-    <div
-      v-else-if="currentTab === 'SYSTEM_CONFIG'"
-      class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-6 shadow-xs space-y-3"
-    >
-      <div class="flex items-center gap-2.5">
-        <AppIcon name="database" :size="18" class="text-rose-500" />
-        <h3 class="text-base font-bold text-slate-900 dark:text-white">
-          Configuration Système (BDD)
-        </h3>
-      </div>
-      <p class="text-xs text-slate-500 dark:text-slate-400">
-        Paramètres Polymarket, Polygon RPC, webhooks Discord et rétention des journaux stockés en base chiffrée.
-      </p>
-      <button
-        type="button"
-        @click="setTab('OVERVIEW')"
-        class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
-      >
-        <AppIcon name="arrow-left" :size="13" />
-        <span>Retour au Cockpit</span>
-      </button>
+    <div v-else-if="currentTab === 'SYSTEM_CONFIG'">
+      <SystemConfigView />
     </div>
   </div>
 </template>
