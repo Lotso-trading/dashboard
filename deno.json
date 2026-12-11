@@ -15,11 +15,7 @@
         "zod": "npm:zod@^4.6.7"
     },
     "compilerOptions": {
-        "lib": [
-            "dom",
-            "dom.iterable",
-            "esnext"
-        ],
+        "lib": ["dom", "dom.iterable", "esnext"],
         "strict": true,
         "noImplicitAny": true,
         "strictNullChecks": true,
