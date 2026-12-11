@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import type { TargetTrader } from "@lotso-trading/shared";
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { usePermissions } from "../composables/use-permissions.ts";
+import { useConfigStore } from "../stores/use-config.store.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
+import { useToastsStore } from "../stores/use-toasts.store.ts";
 import { formatCurrency, formatSignedCurrency, truncateAddress } from "../utils/formatters.ts";
 import type { TargetSortField } from "../utils/targets-sort.ts";
 import TargetFormModal from "./TargetFormModal.vue";
-import AppBadge from "./ui/AppBadge.vue";
+import ActionLockWrapper from "./ui/ActionLockWrapper.vue";
+import AppBadge, { type BadgeVariant } from "./ui/AppBadge.vue";
+import AppConfirmModal from "./ui/AppConfirmModal.vue";
 import AppEmptyState from "./ui/AppEmptyState.vue";
 import AppIcon from "./ui/AppIcon.vue";
 import AppPagination from "./ui/AppPagination.vue";
@@ -14,9 +19,31 @@ import AppToggle from "./ui/AppToggle.vue";
 import SortableTh from "./ui/SortableTh.vue";
 
 const targetsStore = useTargetsStore();
+const configStore = useConfigStore();
+const toastsStore = useToastsStore();
+const permissions = usePermissions();
+const { canOperate } = permissions;
 
 const isModalOpen = ref(false);
 const editingTarget = ref<TargetTrader | null>(null);
+const targetPendingDelete = ref<{ id: string; alias: string } | null>(null);
+const isDeletingTarget = ref(false);
+const targetPendingLiveConfirm = ref<TargetTrader | null>(null);
+const isUpdatingSimuTargetId = ref<string | null>(null);
+
+const serverDryRun = computed(() => Boolean(configStore.config?.dryRun ?? true));
+
+const deleteConfirmMessage = computed(() =>
+    targetPendingDelete.value
+        ? `Confirmez-vous l'arrêt du suivi de la cible « ${targetPendingDelete.value.alias} » ?`
+        : ""
+);
+
+const disableSimuConfirmMessage = computed(() =>
+    targetPendingLiveConfirm.value
+        ? `Désactiver la simulation locale sur « ${targetPendingLiveConfirm.value.alias} » alors que le serveur est en Mode LIVE ?`
+        : ""
+);
 
 const viewOptions = [
     { value: "CARDS" as const, label: "Cartes", icon: "layout-grid" as const },
@@ -30,6 +57,21 @@ const sortOptions: { value: TargetSortField; label: string }[] = [
     { value: "trades", label: "Trades" },
 ];
 
+function getNotifSummaryBadge(target: TargetTrader): { label: string; variant: BadgeVariant } {
+    const webOn = target.notifications?.webEnabled ?? true;
+    const discordOn = target.notifications?.discordEnabled ?? true;
+    if (webOn && discordOn) {
+        return { label: "Notifs Web + Discord", variant: "indigo" };
+    }
+    if (webOn) {
+        return { label: "Notifs Web", variant: "info" };
+    }
+    if (discordOn) {
+        return { label: "Notifs Discord", variant: "indigo" };
+    }
+    return { label: "Notifs OFF", variant: "neutral" };
+}
+
 function toggleSort(field: string): void {
     targetsStore.toggleSort(field as TargetSortField);
 }
@@ -41,11 +83,13 @@ function handleSortSelectChange(event: Event): void {
 }
 
 function openCreateModal(): void {
+    if (!permissions.requireAction("ajouter une baleine")) return;
     editingTarget.value = null;
     isModalOpen.value = true;
 }
 
 function openEditModal(target: TargetTrader): void {
+    if (!permissions.requireAction(`modifier la cible ${target.alias}`)) return;
     editingTarget.value = target;
     isModalOpen.value = true;
 }
@@ -56,12 +100,96 @@ function closeModal(): void {
 }
 
 async function handleToggle(id: string, nextStatus: boolean): Promise<void> {
-    await targetsStore.toggleTarget(id, nextStatus);
+    if (!permissions.requireAction("activer ou mettre en pause une cible")) return;
+    try {
+        await targetsStore.toggleTarget(id, nextStatus);
+        toastsStore.pushToast({
+            tone: "success",
+            title: nextStatus ? "Cible activée" : "Cible mise en pause",
+        });
+    } catch (err: unknown) {
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Impossible de modifier le statut",
+            message: err instanceof Error ? err.message : "Erreur inconnue.",
+        });
+    }
 }
 
-async function handleDelete(id: string, alias: string): Promise<void> {
-    if (confirm(`Confirmez-vous l'arrêt du suivi de la cible "${alias}" ?`)) {
-        await targetsStore.removeTarget(id);
+async function applyTargetSimulationMode(target: TargetTrader, nextSimu: boolean): Promise<void> {
+    isUpdatingSimuTargetId.value = target.id;
+    try {
+        await targetsStore.updateTarget(target.id, { simulationMode: nextSimu });
+        toastsStore.pushToast({
+            tone: nextSimu ? "info" : "warning",
+            title: nextSimu ? "Simulation locale activée" : "Simulation locale désactivée",
+            message: nextSimu
+                ? `« ${target.alias} » exécute désormais ses trades sur DryRunExecutor.`
+                : `« ${target.alias} » hérite maintenant du mode global (${serverDryRun.value ? "SIMU" : "LIVE"}).`,
+        });
+    } catch (err: unknown) {
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Échec du basculement simulation",
+            message: err instanceof Error ? err.message : "Erreur inconnue.",
+        });
+    } finally {
+        isUpdatingSimuTargetId.value = null;
+    }
+}
+
+async function handleToggleSimulation(target: TargetTrader, nextSimu: boolean): Promise<void> {
+    if (!permissions.requireAction(`basculer le mode simulation de ${target.alias}`)) return;
+    if (!nextSimu && !serverDryRun.value && target.enabled) {
+        targetPendingLiveConfirm.value = target;
+        return;
+    }
+    await applyTargetSimulationMode(target, nextSimu);
+}
+
+function cancelDisableSimulation(): void {
+    if (isUpdatingSimuTargetId.value !== null) return;
+    targetPendingLiveConfirm.value = null;
+}
+
+async function confirmDisableSimulation(): Promise<void> {
+    const target = targetPendingLiveConfirm.value;
+    if (!target) return;
+    await applyTargetSimulationMode(target, false);
+    targetPendingLiveConfirm.value = null;
+}
+
+function handleDelete(id: string, alias: string): void {
+    if (!permissions.requireAction(`supprimer la cible ${alias}`)) return;
+    targetPendingDelete.value = { id, alias };
+}
+
+function cancelDeleteTarget(): void {
+    if (isDeletingTarget.value) return;
+    targetPendingDelete.value = null;
+}
+
+async function confirmDeleteTarget(): Promise<void> {
+    const pending = targetPendingDelete.value;
+    if (!pending) return;
+
+    isDeletingTarget.value = true;
+    try {
+        await targetsStore.removeTarget(pending.id);
+        toastsStore.pushToast({
+            tone: "success",
+            title: "Cible retirée",
+            message: `Le suivi de « ${pending.alias} » a été arrêté.`,
+        });
+        targetPendingDelete.value = null;
+    } catch (err: unknown) {
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Échec de la suppression",
+            message: err instanceof Error ? err.message : "Erreur inconnue.",
+        });
+    } finally {
+        isDeletingTarget.value = false;
     }
 }
 </script>
@@ -85,7 +213,7 @@ async function handleDelete(id: string, alias: string): Promise<void> {
           </AppBadge>
         </div>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-          Surveillance silencieuse des portefeuilles cibles et réplication paramétrable
+          Surveillance silencieuse des portefeuilles cibles et réplication paramétrable par baleine
         </p>
       </div>
 
@@ -121,14 +249,21 @@ async function handleDelete(id: string, alias: string): Promise<void> {
           @update:model-value="(val) => targetsStore.setViewMode(val)"
         />
 
-        <button
-          type="button"
-          @click="openCreateModal"
-          class="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer whitespace-nowrap"
+        <ActionLockWrapper
+          :locked="!canOperate"
+          action-label="ajouter une baleine"
+          badge-position="corner"
         >
-          <AppIcon name="plus" :size="14" />
-          <span>Ajouter une baleine</span>
-        </button>
+          <button
+            type="button"
+            @click="openCreateModal"
+            :disabled="!canOperate"
+            class="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer whitespace-nowrap"
+          >
+            <AppIcon :name="canOperate ? 'plus' : 'lock'" :size="14" />
+            <span>Ajouter une baleine</span>
+          </button>
+        </ActionLockWrapper>
       </div>
     </div>
 
@@ -174,30 +309,55 @@ async function handleDelete(id: string, alias: string): Promise<void> {
               </div>
             </div>
 
-            <AppToggle
-              :model-value="target.enabled"
-              active-color="emerald"
-              size="sm"
-              :title="target.enabled ? 'Mettre en pause' : 'Activer'"
-              @update:model-value="(val) => handleToggle(target.id, val)"
-            />
+            <ActionLockWrapper
+              :locked="!canOperate"
+              action-label="modifier le statut de cette cible"
+              badge-position="corner"
+            >
+              <AppToggle
+                :model-value="target.enabled"
+                :disabled="!canOperate"
+                active-color="emerald"
+                size="sm"
+                :title="target.enabled ? 'Mettre en pause' : 'Activer'"
+                @update:model-value="(val) => handleToggle(target.id, val)"
+              />
+            </ActionLockWrapper>
           </div>
 
           <!-- Badges de configuration -->
           <div class="flex items-center gap-1.5 flex-wrap">
+            <AppBadge
+              :variant="target.simulationMode ? 'warning' : 'neutral'"
+              size="xs"
+              rounded="md"
+              :title="
+                target.simulationMode
+                  ? 'Simulation locale forcée (DryRunExecutor)'
+                  : `Hérite du mode global (${serverDryRun ? 'SIMU' : 'LIVE'})`
+              "
+            >
+              {{ target.simulationMode ? "SIMU ON" : "Hérite global" }}
+            </AppBadge>
             <AppBadge variant="info" size="xs" rounded="md">
               {{ target.weightMultiplier.toFixed(2).replace(/\.00$/, ".0") }}x
             </AppBadge>
             <AppBadge variant="neutral" size="xs" rounded="md">
               Max {{ target.maxUsdcPerTrade ? `$${target.maxUsdcPerTrade}` : "Défaut" }}
             </AppBadge>
+            <AppBadge v-if="target.maxSlippagePercent !== undefined" variant="info" size="xs" rounded="md">
+              Slippage {{ target.maxSlippagePercent }}%
+            </AppBadge>
+            <AppBadge v-if="target.buyCooldownSeconds !== undefined" variant="neutral" size="xs" rounded="md">
+              Cooldown {{ target.buyCooldownSeconds }}s
+            </AppBadge>
             <AppBadge v-if="target.sizingModeOverride" variant="indigo" size="xs" rounded="md">
               {{
                 target.sizingModeOverride === "FIXED_USDC"
                   ? `Fixe $${target.fixedAmountUsdc ?? "—"}`
                   : target.sizingModeOverride === "PROPORTIONAL_TO_WHALE"
-                    ? "% Baleine"
-                    : "% Cash"
+                    ? `Prop ${target.whaleProportionPercent ?? "—"}%`
+                    : `% Cash`
               }}
             </AppBadge>
             <AppBadge v-if="target.maxExposureUsdc !== undefined" variant="neutral" size="xs" rounded="md">
@@ -218,6 +378,23 @@ async function handleDelete(id: string, alias: string): Promise<void> {
               Cotes {{ (target.minPrice ?? 0.01).toFixed(2) }}–{{ (target.maxPrice ?? 0.99).toFixed(2) }}
             </AppBadge>
             <AppBadge
+              :variant="getNotifSummaryBadge(target).variant"
+              size="xs"
+              rounded="md"
+              icon="bell"
+            >
+              {{ getNotifSummaryBadge(target).label }}
+            </AppBadge>
+            <AppBadge
+              v-if="target.notifications?.hasCustomDiscordWebhook"
+              variant="success"
+              size="xs"
+              rounded="md"
+              icon="webhook"
+            >
+              Webhook dédié
+            </AppBadge>
+            <AppBadge
               :variant="target.enabled ? 'success' : 'neutral'"
               size="xs"
               :dot="true"
@@ -232,6 +409,33 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             >
               {{ (targetsStore.targetsPerformance.get(target.id)?.winRate ?? 0).toFixed(0) }}% W
             </AppBadge>
+          </div>
+
+          <!-- Switch rapide Simulation locale ON/OFF -->
+          <div
+            class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-black/25 border border-slate-200/80 dark:border-white/[0.05] text-[11px]"
+          >
+            <span class="font-semibold text-slate-700 dark:text-slate-300">
+              Simu locale (Paper)
+            </span>
+            <ActionLockWrapper
+              :locked="!canOperate"
+              action-label="basculer le mode simulation de cette baleine"
+              badge-position="corner"
+            >
+              <AppToggle
+                :model-value="Boolean(target.simulationMode)"
+                :disabled="!canOperate || isUpdatingSimuTargetId === target.id"
+                active-color="amber"
+                size="sm"
+                :title="
+                  target.simulationMode
+                    ? 'Désactiver la simulation locale'
+                    : 'Isoler cette baleine en simulation locale'
+                "
+                @update:model-value="(val) => handleToggleSimulation(target, val)"
+              />
+            </ActionLockWrapper>
           </div>
 
           <!-- 4 Métriques -->
@@ -288,24 +492,38 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             </a>
 
             <div class="flex items-center gap-1">
-              <button
-                type="button"
-                @click="openEditModal(target)"
-                class="text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 text-xs inline-flex items-center gap-1 transition px-2 py-1 rounded-lg hover:bg-blue-500/10 cursor-pointer"
-                title="Modifier cette baleine"
+              <ActionLockWrapper
+                :locked="!canOperate"
+                action-label="modifier cette cible"
+                badge-position="none"
               >
-                <AppIcon name="pencil" :size="13" />
-                <span>Modifier</span>
-              </button>
+                <button
+                  type="button"
+                  @click="openEditModal(target)"
+                  :disabled="!canOperate"
+                  class="text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 text-xs inline-flex items-center gap-1 transition px-2 py-1 rounded-lg hover:bg-blue-500/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Modifier cette baleine"
+                >
+                  <AppIcon :name="canOperate ? 'pencil' : 'lock'" :size="13" />
+                  <span>Modifier</span>
+                </button>
+              </ActionLockWrapper>
 
-              <button
-                type="button"
-                @click="handleDelete(target.id, target.alias)"
-                class="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 text-xs inline-flex items-center gap-1 transition px-2 py-1 rounded-lg hover:bg-rose-500/10 cursor-pointer"
-                title="Supprimer cette baleine"
+              <ActionLockWrapper
+                :locked="!canOperate"
+                action-label="supprimer cette cible"
+                badge-position="none"
               >
-                <AppIcon name="trash" :size="13" />
-              </button>
+                <button
+                  type="button"
+                  @click="handleDelete(target.id, target.alias)"
+                  :disabled="!canOperate"
+                  class="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 text-xs inline-flex items-center gap-1 transition px-2 py-1 rounded-lg hover:bg-rose-500/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Supprimer cette baleine"
+                >
+                  <AppIcon :name="canOperate ? 'trash' : 'lock'" :size="13" />
+                </button>
+              </ActionLockWrapper>
             </div>
           </div>
         </div>
@@ -328,8 +546,9 @@ async function handleDelete(id: string, alias: string): Promise<void> {
           >
             <th class="py-3 px-4 sm:px-6 whitespace-nowrap">Baleine / Alias</th>
             <th class="py-3 px-4 whitespace-nowrap">Statut</th>
+            <th class="py-3 px-4 whitespace-nowrap">Simu ON/OFF</th>
             <th class="py-3 px-4 whitespace-nowrap">Poids</th>
-            <th class="py-3 px-4 whitespace-nowrap">Plafond</th>
+            <th class="py-3 px-4 whitespace-nowrap">Règles & Notifs</th>
             <SortableTh
               label="Trades"
               field="trades"
@@ -396,12 +615,40 @@ async function handleDelete(id: string, alias: string): Promise<void> {
             </td>
 
             <td class="py-3 px-4 whitespace-nowrap">
-              <AppToggle
-                :model-value="target.enabled"
-                active-color="emerald"
-                size="sm"
-                @update:model-value="(val) => handleToggle(target.id, val)"
-              />
+              <ActionLockWrapper
+                :locked="!canOperate"
+                action-label="modifier le statut de cette cible"
+                badge-position="corner"
+              >
+                <AppToggle
+                  :model-value="target.enabled"
+                  :disabled="!canOperate"
+                  active-color="emerald"
+                  size="sm"
+                  @update:model-value="(val) => handleToggle(target.id, val)"
+                />
+              </ActionLockWrapper>
+            </td>
+
+            <td class="py-3 px-4 whitespace-nowrap">
+              <div class="inline-flex items-center gap-2">
+                <ActionLockWrapper
+                  :locked="!canOperate"
+                  action-label="basculer le mode simulation de cette baleine"
+                  badge-position="corner"
+                >
+                  <AppToggle
+                    :model-value="Boolean(target.simulationMode)"
+                    :disabled="!canOperate || isUpdatingSimuTargetId === target.id"
+                    active-color="amber"
+                    size="sm"
+                    @update:model-value="(val) => handleToggleSimulation(target, val)"
+                  />
+                </ActionLockWrapper>
+                <AppBadge :variant="target.simulationMode ? 'warning' : 'neutral'" size="xs" rounded="md">
+                  {{ target.simulationMode ? "SIMU ON" : "Global" }}
+                </AppBadge>
+              </div>
             </td>
 
             <td class="py-3 px-4 whitespace-nowrap">
@@ -410,20 +657,17 @@ async function handleDelete(id: string, alias: string): Promise<void> {
               </AppBadge>
             </td>
 
-            <td class="py-3 px-4 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
-              <div>{{ target.maxUsdcPerTrade ? `$${target.maxUsdcPerTrade}` : "Défaut" }}</div>
-              <div
-                v-if="
-                  target.sizingModeOverride ||
-                  target.maxExposureUsdc !== undefined ||
-                  target.minWhaleTradeUsdc ||
-                  target.copySellOrders === false ||
-                  target.minPrice !== undefined ||
-                  target.maxPrice !== undefined
-                "
-                class="text-[10px] text-slate-400 font-sans"
-              >
-                Règles perso actives
+            <td class="py-3 px-4 whitespace-nowrap">
+              <div class="flex items-center gap-1 flex-wrap max-w-[230px]">
+                <AppBadge variant="neutral" size="xs" rounded="md">
+                  Max {{ target.maxUsdcPerTrade ? `$${target.maxUsdcPerTrade}` : "Défaut" }}
+                </AppBadge>
+                <AppBadge v-if="target.maxSlippagePercent !== undefined" variant="info" size="xs" rounded="md">
+                  Slippage {{ target.maxSlippagePercent }}%
+                </AppBadge>
+                <AppBadge :variant="getNotifSummaryBadge(target).variant" size="xs" rounded="md">
+                  {{ getNotifSummaryBadge(target).label }}
+                </AppBadge>
               </div>
             </td>
 
@@ -473,28 +717,42 @@ async function handleDelete(id: string, alias: string): Promise<void> {
 
             <td class="py-3 px-4 sm:px-6 text-right whitespace-nowrap">
               <div class="inline-flex items-center justify-end gap-1">
-                <button
-                  type="button"
-                  @click="openEditModal(target)"
-                  class="text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 p-1.5 rounded-lg hover:bg-blue-500/10 transition cursor-pointer"
-                  title="Modifier"
+                <ActionLockWrapper
+                  :locked="!canOperate"
+                  action-label="modifier cette cible"
+                  badge-position="none"
                 >
-                  <AppIcon name="pencil" :size="14" />
-                </button>
-                <button
-                  type="button"
-                  @click="handleDelete(target.id, target.alias)"
-                  class="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-1.5 rounded-lg hover:bg-rose-500/10 transition cursor-pointer"
-                  title="Supprimer"
+                  <button
+                    type="button"
+                    @click="openEditModal(target)"
+                    :disabled="!canOperate"
+                    class="text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 p-1.5 rounded-lg hover:bg-blue-500/10 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Modifier"
+                  >
+                    <AppIcon :name="canOperate ? 'pencil' : 'lock'" :size="14" />
+                  </button>
+                </ActionLockWrapper>
+                <ActionLockWrapper
+                  :locked="!canOperate"
+                  action-label="supprimer cette cible"
+                  badge-position="none"
                 >
-                  <AppIcon name="trash" :size="14" />
-                </button>
+                  <button
+                    type="button"
+                    @click="handleDelete(target.id, target.alias)"
+                    :disabled="!canOperate"
+                    class="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-1.5 rounded-lg hover:bg-rose-500/10 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Supprimer"
+                  >
+                    <AppIcon :name="canOperate ? 'trash' : 'lock'" :size="14" />
+                  </button>
+                </ActionLockWrapper>
               </div>
             </td>
           </tr>
 
           <tr v-if="targetsStore.paginatedTargets.length === 0">
-            <td colspan="10">
+            <td colspan="11">
               <AppEmptyState
                 icon="target"
                 title="Aucune cible sous surveillance"
@@ -520,5 +778,32 @@ async function handleDelete(id: string, alias: string): Promise<void> {
 
     <!-- Modale Création / Édition -->
     <TargetFormModal v-if="isModalOpen" :target="editingTarget" @close="closeModal" />
+
+    <!-- Modale Confirmation Passage Live (désactivation Simu locale en mode global LIVE) -->
+    <AppConfirmModal
+      :open="targetPendingLiveConfirm !== null"
+      title="Désactiver la simulation locale ?"
+      subtitle="Serveur actuellement en Mode LIVE"
+      :message="disableSimuConfirmMessage"
+      details="Les prochains ordres copiés depuis cette baleine utiliseront de vrais USDC sur Polymarket."
+      confirm-label="Passer en mode global LIVE"
+      tone="warning"
+      :loading="isUpdatingSimuTargetId !== null"
+      @confirm="confirmDisableSimulation"
+      @cancel="cancelDisableSimulation"
+    />
+
+    <!-- Modale Confirmation Suppression -->
+    <AppConfirmModal
+      :open="targetPendingDelete !== null"
+      title="Arrêter le suivi de la cible"
+      :message="deleteConfirmMessage"
+      details="Les positions déjà ouvertes restent suivies jusqu'à résolution, mais aucun nouvel ordre ne sera répliqué."
+      confirm-label="Supprimer la cible"
+      tone="danger"
+      :loading="isDeletingTarget"
+      @confirm="confirmDeleteTarget"
+      @cancel="cancelDeleteTarget"
+    />
   </div>
 </template>

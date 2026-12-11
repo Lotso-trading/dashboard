@@ -1,5 +1,5 @@
 import type {
-    AddTargetInput,
+    AddTargetRawInput,
     SortOrder,
     TargetTrader,
     UpdateTargetInput,
@@ -115,7 +115,7 @@ export const useTargetsStore = defineStore("targets", () => {
         }
     }
 
-    async function addTarget(dto: AddTargetInput): Promise<TargetTrader> {
+    async function addTarget(dto: AddTargetRawInput): Promise<TargetTrader> {
         const created = await api.createTarget(dto);
         targets.value.unshift(created);
         return created;

@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { usePermissions } from "../composables/use-permissions.ts";
 import { usePortfolioMetrics } from "../composables/use-portfolio-metrics.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useLast24hSummaryStore } from "../stores/use-last-24h-summary.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { usePositionsStore } from "../stores/use-positions.store.ts";
+import { useToastsStore } from "../stores/use-toasts.store.ts";
 import { useTradesStore } from "../stores/use-trades.store.ts";
 import { formatCurrency, formatSignedCurrency, formatSignedPercent } from "../utils/formatters.ts";
+import ActionLockWrapper from "./ui/ActionLockWrapper.vue";
 import AppBadge from "./ui/AppBadge.vue";
+import AppConfirmModal from "./ui/AppConfirmModal.vue";
 import AppIcon from "./ui/AppIcon.vue";
 
 const configStore = useConfigStore();
@@ -15,8 +19,12 @@ const metricsStore = useMetricsStore();
 const positionsStore = usePositionsStore();
 const tradesStore = useTradesStore();
 const last24hStore = useLast24hSummaryStore();
+const toastsStore = useToastsStore();
+const permissions = usePermissions();
+const { canOperate } = permissions;
 
 const isResetting = ref(false);
+const showResetConfirmModal = ref(false);
 
 const {
     initialCapitalUsdc,
@@ -53,19 +61,36 @@ const effectiveWinRate = computed(() => {
     return "—";
 });
 
-async function handleResetSimulation(): Promise<void> {
-    if (
-        !confirm(
-            `Voulez-vous réinitialiser le portefeuille de simulation à ${formatCurrency(initialCapitalUsdc.value)} et purger les positions actuelles ?`
-        )
-    ) {
-        return;
-    }
+const resetConfirmMessage = computed(
+    () =>
+        `Voulez-vous réinitialiser le portefeuille de simulation à ${formatCurrency(initialCapitalUsdc.value)} et purger les positions actuelles ?`
+);
+
+function handleResetSimulation(): void {
+    if (!permissions.requireAction("réinitialiser la simulation")) return;
+    showResetConfirmModal.value = true;
+}
+
+async function confirmResetSimulation(): Promise<void> {
     isResetting.value = true;
     try {
-        await metricsStore.resetSimulation();
+        const ok = await metricsStore.resetSimulation();
         await positionsStore.fetchPositions();
         await tradesStore.loadPage(1);
+        showResetConfirmModal.value = false;
+        if (ok) {
+            toastsStore.pushToast({
+                tone: "success",
+                title: "Simulation réinitialisée",
+                message: `Capital virtuel restauré à ${formatCurrency(initialCapitalUsdc.value)}.`,
+            });
+        } else {
+            toastsStore.pushToast({
+                tone: "error",
+                title: "Échec de la réinitialisation",
+                message: "Impossible de réinitialiser le portefeuille simulé.",
+            });
+        }
     } finally {
         isResetting.value = false;
     }
@@ -99,19 +124,41 @@ async function handleResetSimulation(): Promise<void> {
         </div>
       </div>
 
-      <button
+      <ActionLockWrapper
         v-if="isWalletDepleted"
-        type="button"
-        @click="handleResetSimulation"
-        :disabled="isResetting"
-        class="shrink-0 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold px-3.5 py-2 rounded-xl transition text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+        :locked="!canOperate"
+        action-label="réinitialiser la simulation"
+        badge-position="corner"
       >
-        <AppIcon name="refresh-cw" :size="14" :class="{ 'animate-spin': isResetting }" />
-        <span>
-          {{ isResetting ? "Réinitialisation..." : `Réinitialiser (${formatCurrency(initialCapitalUsdc, 0)})` }}
-        </span>
-      </button>
+        <button
+          type="button"
+          @click="handleResetSimulation"
+          :disabled="!canOperate || isResetting"
+          class="shrink-0 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold px-3.5 py-2 rounded-xl transition text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <AppIcon
+            :name="canOperate ? 'refresh-cw' : 'lock'"
+            :size="14"
+            :class="{ 'animate-spin': canOperate && isResetting }"
+          />
+          <span>
+            {{ isResetting ? "Réinitialisation..." : `Réinitialiser (${formatCurrency(initialCapitalUsdc, 0)})` }}
+          </span>
+        </button>
+      </ActionLockWrapper>
     </div>
+
+    <AppConfirmModal
+      :open="showResetConfirmModal"
+      title="Réinitialiser la simulation"
+      :message="resetConfirmMessage"
+      details="Toutes les positions simulées en cours et l'historique DRY-RUN seront remis à zéro."
+      confirm-label="Réinitialiser"
+      tone="warning"
+      :loading="isResetting"
+      @confirm="confirmResetSimulation"
+      @cancel="showResetConfirmModal = false"
+    />
 
     <!-- 4 Cartes Bento -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

@@ -1,6 +1,16 @@
+import type { SystemLogEntry, UserRole, WebNotification } from "@lotso-trading/shared";
 import { ref } from "vue";
 
 export type WsEventHandler = (data: unknown) => void;
+
+export interface WsConnectedPayload {
+    role: "guest" | "user";
+    userRole?: UserRole;
+}
+
+export interface WsSystemConfigUpdatedPayload {
+    updatedAt: number;
+}
 
 interface WsServerMessage {
     event?: string;
@@ -51,6 +61,7 @@ class WebSocketClient {
     private lastSubscription: Record<string, unknown> | null = null;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private shouldReconnect = true;
+    private activated = false;
     private requestCounter = 0;
     public readonly isConnected = ref(false);
 
@@ -79,8 +90,29 @@ class WebSocketClient {
         }
     }
 
+    private teardownCurrentSocket(reason: string): void {
+        const oldSocket = this.socket;
+        this.socket = null;
+        this.isConnected.value = false;
+        this.resolveReadyWaiters(false);
+        this.rejectAllPending(reason);
+
+        if (oldSocket) {
+            oldSocket.onopen = null;
+            oldSocket.onmessage = null;
+            oldSocket.onclose = null;
+            oldSocket.onerror = null;
+            try {
+                oldSocket.close();
+            } catch (_err: unknown) {
+                // Ignoré
+            }
+        }
+    }
+
     connect(): void {
         this.shouldReconnect = true;
+        this.activated = true;
         if (
             this.socket &&
             (this.socket.readyState === WebSocket.OPEN ||
@@ -92,9 +124,11 @@ class WebSocketClient {
         const wsUrl = buildDashboardWebSocketUrl();
 
         try {
-            this.socket = new WebSocket(wsUrl);
+            const socket = new WebSocket(wsUrl);
+            this.socket = socket;
 
-            this.socket.onopen = () => {
+            socket.onopen = () => {
+                if (this.socket !== socket) return;
                 this.isConnected.value = true;
                 if (this.lastSubscription) {
                     this.sendRaw({ event: "ws:subscribe", data: this.lastSubscription });
@@ -103,7 +137,8 @@ class WebSocketClient {
                 console.log("[WebSocket] Connecté au flux temps réel de l'API");
             };
 
-            this.socket.onmessage = (event) => {
+            socket.onmessage = (event) => {
+                if (this.socket !== socket) return;
                 try {
                     const payload = JSON.parse(event.data) as WsServerMessage;
                     if (payload?.event === "ws:response" && typeof payload.requestId === "string") {
@@ -132,7 +167,8 @@ class WebSocketClient {
                 }
             };
 
-            this.socket.onclose = () => {
+            socket.onclose = () => {
+                if (this.socket !== socket) return;
                 this.isConnected.value = false;
                 this.socket = null;
                 this.resolveReadyWaiters(false);
@@ -140,16 +176,33 @@ class WebSocketClient {
                 this.scheduleReconnect();
             };
 
-            this.socket.onerror = () => {
+            socket.onerror = () => {
+                if (this.socket !== socket) return;
                 this.isConnected.value = false;
                 this.resolveReadyWaiters(false);
-                this.socket?.close();
+                socket.close();
             };
         } catch (_err: unknown) {
             this.isConnected.value = false;
             this.resolveReadyWaiters(false);
             this.scheduleReconnect();
         }
+    }
+
+    /**
+     * Ferme la socket courante sans désactiver le flux et ouvre une nouvelle connexion
+     * pour prendre en compte le changement de session HTTP (user <-> guest).
+     */
+    reconnectWithSession(options?: { onlyIfActive?: boolean }): void {
+        if (options?.onlyIfActive && !this.activated && !this.socket && !this.reconnectTimer) {
+            return;
+        }
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+        this.teardownCurrentSocket("Reconnexion WebSocket avec nouvelle session");
+        this.connect();
     }
 
     async connectAndWait(timeoutMs = 2000): Promise<boolean> {
@@ -221,15 +274,34 @@ class WebSocketClient {
         });
     }
 
-    on(event: string, handler: WsEventHandler): () => void {
+    on<T = unknown>(event: string, handler: (data: T) => void): () => void {
         if (!this.handlers.has(event)) {
             this.handlers.set(event, new Set());
         }
-        this.handlers.get(event)?.add(handler);
+        const wrapped: WsEventHandler = (data: unknown) => {
+            handler(data as T);
+        };
+        this.handlers.get(event)?.add(wrapped);
 
         return () => {
-            this.handlers.get(event)?.delete(handler);
+            this.handlers.get(event)?.delete(wrapped);
         };
+    }
+
+    onConnected(handler: (payload: WsConnectedPayload) => void): () => void {
+        return this.on<WsConnectedPayload>("connected", handler);
+    }
+
+    onNotificationCreated(handler: (notification: WebNotification) => void): () => void {
+        return this.on<WebNotification>("notification:created", handler);
+    }
+
+    onLogCreated(handler: (entry: SystemLogEntry) => void): () => void {
+        return this.on<SystemLogEntry>("log:created", handler);
+    }
+
+    onSystemConfigUpdated(handler: (payload: WsSystemConfigUpdatedPayload) => void): () => void {
+        return this.on<WsSystemConfigUpdatedPayload>("system-config:updated", handler);
     }
 
     private emit(event: string, data: unknown): void {
@@ -247,22 +319,13 @@ class WebSocketClient {
 
     disconnect(): void {
         this.shouldReconnect = false;
+        this.activated = false;
         this.lastSubscription = null;
         if (this.reconnectTimer) {
             clearTimeout(this.reconnectTimer);
             this.reconnectTimer = null;
         }
-        this.resolveReadyWaiters(false);
-        this.rejectAllPending("Déconnexion WebSocket");
-        if (this.socket) {
-            try {
-                this.socket.close();
-            } catch (_err: unknown) {
-                // Ignoré
-            }
-            this.socket = null;
-        }
-        this.isConnected.value = false;
+        this.teardownCurrentSocket("Déconnexion WebSocket");
     }
 
     private scheduleReconnect(): void {

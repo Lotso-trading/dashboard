@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { usePermissions } from "../composables/use-permissions.ts";
 import { usePortfolioMetrics } from "../composables/use-portfolio-metrics.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useLast24hSummaryStore } from "../stores/use-last-24h-summary.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { usePositionsStore } from "../stores/use-positions.store.ts";
+import { useToastsStore } from "../stores/use-toasts.store.ts";
 import {
     formatCurrency,
     formatSignedCurrency,
@@ -13,6 +15,7 @@ import {
 } from "../utils/formatters.ts";
 import { buildTimeWindowOptions, TIME_WINDOW_META } from "../utils/time-window-ui.ts";
 import Last24hSummarySection from "./Last24hSummarySection.vue";
+import ActionLockWrapper from "./ui/ActionLockWrapper.vue";
 import AppBadge from "./ui/AppBadge.vue";
 import AppIcon from "./ui/AppIcon.vue";
 import AppPageHeader from "./ui/AppPageHeader.vue";
@@ -26,6 +29,9 @@ const configStore = useConfigStore();
 const metricsStore = useMetricsStore();
 const positionsStore = usePositionsStore();
 const last24hStore = useLast24hSummaryStore();
+const toastsStore = useToastsStore();
+const permissions = usePermissions();
+const { canOperate } = permissions;
 
 const isWalletModalOpen = ref(false);
 const walletModalAction = ref<"DEPOSIT" | "WITHDRAW">("DEPOSIT");
@@ -79,21 +85,32 @@ function showFeedback(message: string, tone: "success" | "warning" = "success"):
 }
 
 async function handleMaxCashIn(): Promise<void> {
+    if (!permissions.requireAction("activer l'encaissement maximal")) return;
     isMaxCashInApplying.value = true;
     try {
         await configStore.updateConfig({ profitReinvestmentPercent: 0.0 });
         const syncRes = await positionsStore.requestBotSyncAndRefresh();
         await Promise.all([metricsStore.fetchMetrics(), last24hStore.loadClosedSummaries()]);
-        showFeedback(
-            `Mode Encaissement Max activé (100% des bénéfices protégés). ${syncRes.message}`,
-            syncRes.botOnline ? "success" : "warning"
-        );
+        const msg = `Mode Encaissement Max activé (100% des bénéfices protégés). ${syncRes.message}`;
+        showFeedback(msg, syncRes.botOnline ? "success" : "warning");
+        toastsStore.pushToast({
+            tone: syncRes.botOnline ? "success" : "warning",
+            title: "100% des gains sécurisés",
+            message: syncRes.message,
+        });
+    } catch (err: unknown) {
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Échec de la sécurisation",
+            message: err instanceof Error ? err.message : "Erreur inconnue.",
+        });
     } finally {
         isMaxCashInApplying.value = false;
     }
 }
 
 async function refreshData(): Promise<void> {
+    if (!permissions.requireAction("actualiser et synchroniser les positions")) return;
     const syncRes = await positionsStore.requestBotSyncAndRefresh();
     await Promise.all([
         metricsStore.fetchMetrics(),
@@ -166,30 +183,46 @@ onMounted(async () => {
           <span>Dernier rafraîchissement : {{ lastRefreshedLabel }}</span>
         </span>
 
-        <button
-          type="button"
-          @click="handleMaxCashIn"
-          :disabled="isMaxCashInApplying"
-          class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-          title="Protège 100% des bénéfices futurs et demande une vérification immédiate au bot"
+        <ActionLockWrapper
+          :locked="!canOperate"
+          action-label="sécuriser 100% des gains"
+          badge-position="corner"
         >
-          <AppIcon name="shield" :size="14" :class="{ 'animate-pulse': isMaxCashInApplying }" />
-          <span>{{ isMaxCashInApplying ? "Sécurisation..." : "Sécuriser 100% gains" }}</span>
-        </button>
+          <button
+            type="button"
+            @click="handleMaxCashIn"
+            :disabled="!canOperate || isMaxCashInApplying"
+            class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+            title="Protège 100% des bénéfices futurs et demande une vérification immédiate au bot"
+          >
+            <AppIcon
+              :name="canOperate ? 'shield' : 'lock'"
+              :size="14"
+              :class="{ 'animate-pulse': canOperate && isMaxCashInApplying }"
+            />
+            <span>{{ isMaxCashInApplying ? "Sécurisation..." : "Sécuriser 100% gains" }}</span>
+          </button>
+        </ActionLockWrapper>
 
-        <button
-          type="button"
-          @click="refreshData"
-          :disabled="positionsStore.isSettling"
-          class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-rose-400 dark:hover:border-rose-500/40 shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        <ActionLockWrapper
+          :locked="!canOperate"
+          action-label="actualiser et synchroniser les positions"
+          badge-position="corner"
         >
-          <AppIcon
-            name="refresh-cw"
-            :size="14"
-            :class="{ 'animate-spin': positionsStore.isSettling }"
-          />
-          <span>{{ positionsStore.isSettling ? "Actualisation..." : "Actualiser & Vérifier" }}</span>
-        </button>
+          <button
+            type="button"
+            @click="refreshData"
+            :disabled="!canOperate || positionsStore.isSettling"
+            class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-rose-400 dark:hover:border-rose-500/40 shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+          >
+            <AppIcon
+              :name="canOperate ? 'refresh-cw' : 'lock'"
+              :size="14"
+              :class="{ 'animate-spin': canOperate && positionsStore.isSettling }"
+            />
+            <span>{{ positionsStore.isSettling ? "Actualisation..." : "Actualiser & Vérifier" }}</span>
+          </button>
+        </ActionLockWrapper>
       </template>
     </AppPageHeader>
 

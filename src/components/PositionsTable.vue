@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { usePermissions } from "../composables/use-permissions.ts";
 import { useLast24hSummaryStore } from "../stores/use-last-24h-summary.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { type OpenPositionSortField, usePositionsStore } from "../stores/use-positions.store.ts";
@@ -13,6 +14,7 @@ import {
 } from "../utils/formatters.ts";
 import { resolveMarketChoice } from "../utils/market-choice.ts";
 import { getPolymarketUrl } from "../utils/polymarket-url.ts";
+import ActionLockWrapper from "./ui/ActionLockWrapper.vue";
 import AppBadge from "./ui/AppBadge.vue";
 import AppEmptyState from "./ui/AppEmptyState.vue";
 import AppIcon from "./ui/AppIcon.vue";
@@ -27,6 +29,8 @@ const emit = defineEmits<(e: "navigate", tab: "CLOSED_JOURNAL") => void>();
 const positionsStore = usePositionsStore();
 const last24hStore = useLast24hSummaryStore();
 const metricsStore = useMetricsStore();
+const permissions = usePermissions();
+const { canOperate } = permissions;
 
 export type { OpenPositionSortField };
 
@@ -82,6 +86,7 @@ function handleSortFieldChange(event: Event): void {
 }
 
 async function handleSyncAndRefresh(): Promise<void> {
+    if (!permissions.requireAction("actualiser et synchroniser les positions")) return;
     const res = await positionsStore.requestBotSyncAndRefresh();
     await Promise.all([metricsStore.fetchMetrics(), last24hStore.loadClosedSummaries()]);
     syncMessage.value = res.message;
@@ -123,19 +128,25 @@ onMounted(async () => {
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5">
-        <button
-          type="button"
-          @click="handleSyncAndRefresh"
-          :disabled="positionsStore.isSettling"
-          class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-blue-600/10 hover:bg-blue-600/20 text-blue-600 dark:text-blue-300 border border-blue-500/30 transition inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        <ActionLockWrapper
+          :locked="!canOperate"
+          action-label="actualiser et synchroniser les positions"
+          badge-position="corner"
         >
-          <AppIcon
-            name="refresh-cw"
-            :size="13"
-            :class="{ 'animate-spin': positionsStore.isSettling }"
-          />
-          <span>{{ positionsStore.isSettling ? "Actualisation..." : "Actualiser & Vérifier" }}</span>
-        </button>
+          <button
+            type="button"
+            @click="handleSyncAndRefresh"
+            :disabled="!canOperate || positionsStore.isSettling"
+            class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-blue-600/10 hover:bg-blue-600/20 text-blue-600 dark:text-blue-300 border border-blue-500/30 transition inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+          >
+            <AppIcon
+              :name="canOperate ? 'refresh-cw' : 'lock'"
+              :size="13"
+              :class="{ 'animate-spin': canOperate && positionsStore.isSettling }"
+            />
+            <span>{{ positionsStore.isSettling ? "Actualisation..." : "Actualiser & Vérifier" }}</span>
+          </button>
+        </ActionLockWrapper>
 
         <button
           type="button"

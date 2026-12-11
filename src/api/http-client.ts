@@ -1,25 +1,55 @@
 import type {
-    AddTargetInput,
+    AddTargetRawInput,
     ApiResponse,
+    AuthSessionStatus,
+    ChangePasswordInput,
     ClosedPositionsTotals,
+    ConfirmTwoFactorInput,
+    CreateUserRawInput,
+    DisableTwoFactorInput,
     ExecutedTrade,
+    LoginInput,
     OpenPosition,
     PerformanceDashboardQuery,
     PerformanceDashboardResponse,
     PeriodSummaryQueryParsed,
     PeriodSummaryResponse,
+    PublicSystemConfigView,
     RejectionCategory,
     RiskConfig,
     ServiceVersions,
+    SetupAdminInput,
     SyncRequestResponse,
+    SystemConfigUpdateInput,
+    SystemLogEntry,
+    SystemLogStats24h,
+    SystemLogsQueryInput,
     TargetTrader,
     TradesQuery,
+    UpdateNotificationPreferencesInput,
+    UpdateProfileInput,
     UpdateRiskConfigInput,
     UpdateTargetInput,
+    UpdateUserInput,
+    UserProfile,
+    UserRole,
+    UserSessionInfo,
+    VerifyTwoFactorInput,
+    WebNotification,
+    WebNotificationsListResponse,
+    WebNotificationsQueryInput,
     WhaleTradeBotAction,
     WhaleTradeResolutionStatus,
 } from "@lotso-trading/shared";
-import { WsTransportUnavailableError, wsClient } from "./websocket-client.ts";
+import { WsRpcServerError, WsTransportUnavailableError, wsClient } from "./websocket-client.ts";
+
+export interface PaginatedResult<T> {
+    items: T[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+}
 
 export interface ClosedPositionsRequestParams {
     page?: number;
@@ -94,18 +124,53 @@ export interface PerformancePoint {
     whaleCumulativeUsdc: number;
 }
 
-export interface AuthSessionResponse {
-    authenticated: boolean;
-    role?: "dashboard";
-    expiresAt?: number;
-}
-
-export interface AuthLoginResponse {
+export interface AuthLoginSuccessResult {
     authenticated: true;
+    requiresTwoFactor: false;
     role: "dashboard";
+    userRole: UserRole;
+    sessionId: string;
     tokenType: "Bearer";
     accessToken: string;
     expiresAt: number;
+    user: UserProfile;
+    twoFactorSetupRequired?: boolean;
+}
+
+export interface AuthTwoFactorChallengeResult {
+    authenticated: false;
+    requiresTwoFactor: true;
+    challengeToken: string;
+    expiresAt: number;
+}
+
+export type AuthLoginResult = AuthLoginSuccessResult | AuthTwoFactorChallengeResult;
+
+const NON_SESSION_401_PATHS = new Set([
+    "/auth/login",
+    "/auth/2fa/verify",
+    "/auth/setup",
+    "/auth/setup/status",
+    "/auth/session",
+    "/auth/logout",
+]);
+
+const CREDENTIAL_CHECK_401_PATHS = new Set([
+    "/account/password",
+    "/account/2fa/confirm",
+    "/account/2fa/disable",
+]);
+
+export function shouldNotifySessionExpired(path: string, errorMessage: string): boolean {
+    if (NON_SESSION_401_PATHS.has(path)) return false;
+    if (CREDENTIAL_CHECK_401_PATHS.has(path)) {
+        const isCredentialMismatch =
+            errorMessage.includes("Mot de passe") ||
+            errorMessage.includes("Code TOTP") ||
+            errorMessage.includes("Code 2FA");
+        return !isCredentialMismatch;
+    }
+    return true;
 }
 
 class HttpClient {
@@ -142,15 +207,15 @@ class HttpClient {
             json = null;
         }
 
-        if (res.status === 401 && path !== "/auth/login" && path !== "/auth/session") {
+        const rawErrorMessage =
+            json && !json.success && json.error?.message ? json.error.message : "";
+
+        if (res.status === 401 && shouldNotifySessionExpired(path, rawErrorMessage)) {
             this.unauthorizedHandler?.();
         }
 
         if (!res.ok || !json?.success) {
-            const errorMessage =
-                json && !json.success && json.error?.message
-                    ? json.error.message
-                    : `Erreur HTTP ${res.status}`;
+            const errorMessage = rawErrorMessage || `Erreur HTTP ${res.status}`;
             throw new Error(errorMessage);
         }
 
@@ -173,6 +238,9 @@ class HttpClient {
             try {
                 return await wsClient.request<T>(wsAction, wsData);
             } catch (err: unknown) {
+                if (err instanceof WsRpcServerError && err.code === "UNAUTHORIZED") {
+                    this.unauthorizedHandler?.();
+                }
                 if (!(err instanceof WsTransportUnavailableError)) {
                     throw err;
                 }
@@ -182,20 +250,213 @@ class HttpClient {
         return await httpFallback();
     }
 
-    // --- Authentification (HTTP requis pour cookies HttpOnly) ---
-    async getAuthSession(): Promise<AuthSessionResponse> {
-        return await this.request<AuthSessionResponse>("/auth/session");
+    // --- Authentification V2 (HTTP requis pour cookies HttpOnly) ---
+    async getSetupStatus(): Promise<{ setupRequired: boolean }> {
+        return await this.request<{ setupRequired: boolean }>("/auth/setup/status");
     }
 
-    async login(password: string): Promise<AuthLoginResponse> {
-        return await this.request<AuthLoginResponse>("/auth/login", {
+    async setupAdmin(input: SetupAdminInput): Promise<AuthLoginSuccessResult> {
+        return await this.request<AuthLoginSuccessResult>("/auth/setup", {
             method: "POST",
-            body: JSON.stringify({ password }),
+            body: JSON.stringify(input),
+        });
+    }
+
+    async getAuthSession(): Promise<AuthSessionStatus> {
+        return await this.request<AuthSessionStatus>("/auth/session");
+    }
+
+    async login(input: LoginInput): Promise<AuthLoginResult> {
+        return await this.request<AuthLoginResult>("/auth/login", {
+            method: "POST",
+            body: JSON.stringify(input),
+        });
+    }
+
+    async verifyTwoFactor(input: VerifyTwoFactorInput): Promise<AuthLoginSuccessResult> {
+        return await this.request<AuthLoginSuccessResult>("/auth/2fa/verify", {
+            method: "POST",
+            body: JSON.stringify(input),
         });
     }
 
     async logout(): Promise<{ authenticated: false }> {
         return await this.request<{ authenticated: false }>("/auth/logout", {
+            method: "POST",
+        });
+    }
+
+    // --- Mon Compte & Double Authentification (2FA) ---
+    async getMyAccount(): Promise<UserProfile> {
+        return await this.request<UserProfile>("/account/me");
+    }
+
+    async updateProfile(input: UpdateProfileInput): Promise<UserProfile> {
+        return await this.request<UserProfile>("/account/profile", {
+            method: "PATCH",
+            body: JSON.stringify(input),
+        });
+    }
+
+    async updateNotificationPrefs(input: UpdateNotificationPreferencesInput): Promise<UserProfile> {
+        return await this.request<UserProfile>("/account/notifications", {
+            method: "PATCH",
+            body: JSON.stringify(input),
+        });
+    }
+
+    async changePassword(
+        input: ChangePasswordInput
+    ): Promise<{ passwordChanged: true; sessionsRevoked: true }> {
+        return await this.request<{ passwordChanged: true; sessionsRevoked: true }>(
+            "/account/password",
+            {
+                method: "POST",
+                body: JSON.stringify(input),
+            }
+        );
+    }
+
+    async getSessions(): Promise<UserSessionInfo[]> {
+        return await this.request<UserSessionInfo[]>("/account/sessions");
+    }
+
+    async revokeSession(sessionId: string): Promise<{ revoked: true; sessionId: string }> {
+        return await this.request<{ revoked: true; sessionId: string }>(
+            `/account/sessions/${encodeURIComponent(sessionId)}`,
+            { method: "DELETE" }
+        );
+    }
+
+    async revokeOtherSessions(): Promise<{ revokedCount: number }> {
+        return await this.request<{ revokedCount: number }>("/account/sessions", {
+            method: "DELETE",
+        });
+    }
+
+    async begin2fa(): Promise<{ secret: string; otpauthUri: string }> {
+        return await this.request<{ secret: string; otpauthUri: string }>("/account/2fa/setup", {
+            method: "POST",
+        });
+    }
+
+    async confirm2fa(
+        input: ConfirmTwoFactorInput
+    ): Promise<{ twoFactorEnabled: true; backupCodes: string[] }> {
+        return await this.request<{ twoFactorEnabled: true; backupCodes: string[] }>(
+            "/account/2fa/confirm",
+            {
+                method: "POST",
+                body: JSON.stringify(input),
+            }
+        );
+    }
+
+    async disable2fa(input: DisableTwoFactorInput): Promise<{ twoFactorEnabled: false }> {
+        return await this.request<{ twoFactorEnabled: false }>("/account/2fa/disable", {
+            method: "POST",
+            body: JSON.stringify(input),
+        });
+    }
+
+    // --- Gestion des Utilisateurs (ADMIN) ---
+    async getUsers(): Promise<UserProfile[]> {
+        return await this.request<UserProfile[]>("/users");
+    }
+
+    async getUser(id: string): Promise<UserProfile> {
+        return await this.request<UserProfile>(`/users/${encodeURIComponent(id)}`);
+    }
+
+    async createUser(input: CreateUserRawInput): Promise<UserProfile> {
+        return await this.request<UserProfile>("/users", {
+            method: "POST",
+            body: JSON.stringify(input),
+        });
+    }
+
+    async updateUser(id: string, input: UpdateUserInput): Promise<UserProfile> {
+        return await this.request<UserProfile>(`/users/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify(input),
+        });
+    }
+
+    async deleteUser(id: string): Promise<{ deleted: true; id: string }> {
+        return await this.request<{ deleted: true; id: string }>(
+            `/users/${encodeURIComponent(id)}`,
+            { method: "DELETE" }
+        );
+    }
+
+    // --- Configuration Système & Secrets (ADMIN) ---
+    async getSystemConfig(): Promise<PublicSystemConfigView> {
+        return await this.request<PublicSystemConfigView>("/system-config");
+    }
+
+    async updateSystemConfig(input: SystemConfigUpdateInput): Promise<PublicSystemConfigView> {
+        return await this.request<PublicSystemConfigView>("/system-config", {
+            method: "PUT",
+            body: JSON.stringify(input),
+        });
+    }
+
+    // --- Journaux Système (OPERATOR / ADMIN) ---
+    async getLogs(
+        params: Partial<SystemLogsQueryInput> = {}
+    ): Promise<PaginatedResult<SystemLogEntry>> {
+        const query = new URLSearchParams();
+        if (params.page !== undefined) query.set("page", String(params.page));
+        if (params.limit !== undefined) query.set("limit", String(params.limit));
+        if (params.level) query.set("level", params.level);
+        if (params.source) query.set("source", params.source);
+        if (params.category?.trim()) query.set("category", params.category.trim());
+        if (params.search?.trim()) query.set("search", params.search.trim());
+        if (params.since !== undefined) query.set("since", String(params.since));
+        if (params.until !== undefined) query.set("until", String(params.until));
+        if (params.targetAddress?.trim()) query.set("targetAddress", params.targetAddress.trim());
+
+        const queryString = query.toString() ? `?${query.toString()}` : "";
+        return await this.request<PaginatedResult<SystemLogEntry>>(`/logs${queryString}`);
+    }
+
+    async getLogsStats(): Promise<SystemLogStats24h> {
+        return await this.request<SystemLogStats24h>("/logs/stats");
+    }
+
+    async pruneLogs(days = 30): Promise<{ deletedCount: number }> {
+        return await this.request<{ deletedCount: number }>(
+            `/logs/prune?days=${encodeURIComponent(String(days))}`,
+            { method: "DELETE" }
+        );
+    }
+
+    // --- Notifications Web ---
+    async getNotifications(
+        params: Partial<WebNotificationsQueryInput> = {}
+    ): Promise<WebNotificationsListResponse> {
+        const query = new URLSearchParams();
+        if (params.page !== undefined) query.set("page", String(params.page));
+        if (params.limit !== undefined) query.set("limit", String(params.limit));
+        if (params.category) query.set("category", params.category);
+        if (params.severity) query.set("severity", params.severity);
+        if (params.unreadOnly !== undefined) {
+            query.set("unreadOnly", String(params.unreadOnly));
+        }
+
+        const queryString = query.toString() ? `?${query.toString()}` : "";
+        return await this.request<WebNotificationsListResponse>(`/notifications${queryString}`);
+    }
+
+    async markNotificationRead(id: string): Promise<WebNotification> {
+        return await this.request<WebNotification>(
+            `/notifications/${encodeURIComponent(id)}/read`,
+            { method: "PATCH" }
+        );
+    }
+
+    async markAllNotificationsRead(): Promise<{ updatedCount: number }> {
+        return await this.request<{ updatedCount: number }>("/notifications/read-all", {
             method: "POST",
         });
     }
@@ -214,7 +475,7 @@ class HttpClient {
         );
     }
 
-    async createTarget(dto: AddTargetInput): Promise<TargetTrader> {
+    async createTarget(dto: AddTargetRawInput): Promise<TargetTrader> {
         return await this.transportRequest("targets:create", dto, () =>
             this.request<TargetTrader>("/targets", {
                 method: "POST",

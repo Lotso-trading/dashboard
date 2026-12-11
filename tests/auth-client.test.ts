@@ -1,9 +1,41 @@
 /// <reference lib="deno.ns" />
+
 import { assertEquals } from "jsr:@std/assert";
+import type { UserProfile } from "@lotso-trading/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { api } from "../src/api/http-client.ts";
 import { buildDashboardWebSocketUrl, wsClient } from "../src/api/websocket-client.ts";
 import { useAuthStore } from "../src/stores/use-auth.store.ts";
+
+function createTestUserProfile(): UserProfile {
+    return {
+        id: "user-op-1",
+        username: "operator",
+        email: "operator@example.com",
+        displayName: "Operator",
+        role: "OPERATOR",
+        isActive: true,
+        twoFactorEnabled: false,
+        notificationPreferences: {
+            browserPushEnabled: false,
+            onlyWhenTabHidden: true,
+            soundEnabled: false,
+            notifyOnBuy: true,
+            notifyOnSell: true,
+            notifyOnReject: false,
+            notifyOnClose: true,
+            notifyOnError: true,
+            dailySummaryEnabled: true,
+            dailySummaryHourUtc: 21,
+            dailySummaryMinuteUtc: 0,
+            dailyGainAlertUsdc: 0,
+            dailyLossAlertUsdc: 0,
+        },
+        lastLoginAt: 1_700_000_000_000,
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+    };
+}
 
 Deno.test("buildDashboardWebSocketUrl - cible /ws en same-origin http/https", () => {
     assertEquals(
@@ -127,12 +159,13 @@ Deno.test("HttpClient - exécute les requêtes via WebSocket RPC quand wsClient 
     }
 });
 
-Deno.test("HttpClient & useAuthStore - gèrent session HttpOnly, login, logout et 401", async () => {
+Deno.test("HttpClient & useAuthStore - gèrent session HttpOnly, login V2, logout et 401", async () => {
     setActivePinia(createPinia());
     const authStore = useAuthStore();
 
     const originalFetch = globalThis.fetch;
     const capturedRequests: Array<{ url: string; init?: RequestInit }> = [];
+    const testUser = createTestUserProfile();
 
     try {
         globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
@@ -142,7 +175,10 @@ Deno.test("HttpClient & useAuthStore - gèrent session HttpOnly, login, logout e
             if (urlStr === "/api/auth/session") {
                 return Promise.resolve(
                     new Response(
-                        JSON.stringify({ success: true, data: { authenticated: false } }),
+                        JSON.stringify({
+                            success: true,
+                            data: { authenticated: false, setupRequired: false },
+                        }),
                         {
                             status: 200,
                         }
@@ -150,18 +186,25 @@ Deno.test("HttpClient & useAuthStore - gèrent session HttpOnly, login, logout e
                 );
             }
             if (urlStr === "/api/auth/login") {
-                const body = JSON.parse(String(init?.body || "{}")) as { password?: string };
-                if (body.password === "valid-pass") {
+                const body = JSON.parse(String(init?.body || "{}")) as {
+                    username?: string;
+                    password?: string;
+                };
+                if (body.username === "operator" && body.password === "valid-pass") {
                     return Promise.resolve(
                         new Response(
                             JSON.stringify({
                                 success: true,
                                 data: {
                                     authenticated: true,
+                                    requiresTwoFactor: false,
                                     role: "dashboard",
+                                    userRole: "OPERATOR",
+                                    sessionId: "sess-op-1",
                                     tokenType: "Bearer",
                                     accessToken: "jwt-token",
                                     expiresAt: Date.now() + 3600_000,
+                                    user: testUser,
                                 },
                             }),
                             { status: 200 }
@@ -174,7 +217,7 @@ Deno.test("HttpClient & useAuthStore - gèrent session HttpOnly, login, logout e
                             success: false,
                             error: {
                                 code: "UnauthorizedException",
-                                message: "Mot de passe invalide",
+                                message: "Identifiant ou mot de passe invalide",
                             },
                         }),
                         { status: 401 }
@@ -210,17 +253,30 @@ Deno.test("HttpClient & useAuthStore - gèrent session HttpOnly, login, logout e
         const initialAuth = await authStore.checkSession();
         assertEquals(initialAuth, false);
         assertEquals(authStore.isAuthenticated, false);
+        assertEquals(authStore.user, null);
         assertEquals(capturedRequests[0]?.init?.credentials, "include");
 
+        // 1b. Un 401 en invité ne doit pas afficher "Votre session a expiré"
+        let guestThrewOn401 = false;
+        try {
+            await api.getConfig();
+        } catch {
+            guestThrewOn401 = true;
+        }
+        assertEquals(guestThrewOn401, true);
+        assertEquals(authStore.error, null);
+
         // 2. Mauvais mot de passe -> erreur capturée
-        const badLogin = await authStore.login("bad-pass");
+        const badLogin = await authStore.login({ username: "operator", password: "bad-pass" });
         assertEquals(badLogin, false);
-        assertEquals(authStore.error, "Mot de passe invalide");
+        assertEquals(authStore.error, "Identifiant ou mot de passe invalide");
 
         // 3. Connexion réussie
-        const okLogin = await authStore.login("valid-pass");
+        const okLogin = await authStore.login({ username: "operator", password: "valid-pass" });
         assertEquals(okLogin, true);
         assertEquals(authStore.isAuthenticated, true);
+        assertEquals(authStore.user?.username, "operator");
+        assertEquals(authStore.userRole, "OPERATOR");
         assertEquals(authStore.error, null);
 
         // 4. Un 401 sur route protégée expire la session côté store
@@ -232,12 +288,14 @@ Deno.test("HttpClient & useAuthStore - gèrent session HttpOnly, login, logout e
         }
         assertEquals(threwOn401, true);
         assertEquals(authStore.isAuthenticated, false);
+        assertEquals(authStore.user, null);
         assertEquals(authStore.error, "Votre session a expiré. Veuillez vous reconnecter.");
 
         // 5. Reconnexion puis logout propre
-        assertEquals(await authStore.login("valid-pass"), true);
+        assertEquals(await authStore.login({ username: "operator", password: "valid-pass" }), true);
         await authStore.logout();
         assertEquals(authStore.isAuthenticated, false);
+        assertEquals(authStore.user, null);
         assertEquals(authStore.expiresAt, null);
     } finally {
         globalThis.fetch = originalFetch;
