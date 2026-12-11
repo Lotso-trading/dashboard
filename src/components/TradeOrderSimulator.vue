@@ -9,6 +9,7 @@ import { computed } from "vue";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
 import { formatCurrency } from "../utils/formatters.ts";
+import { formatSimulationStepLabel, toFiniteNumberOr } from "../utils/risk-form.ts";
 import { LIMITING_FACTOR_LABELS } from "../utils/risk-presets.ts";
 import AppBadge from "./ui/AppBadge.vue";
 import AppIcon from "./ui/AppIcon.vue";
@@ -44,7 +45,7 @@ function handleTargetChange(event: Event): void {
 const simulation = computed(() => {
     const safePrice = Math.min(
         0.99,
-        Math.max(0.01, Number(simulatorState.value.marketPrice || 0.5))
+        Math.max(0.01, toFiniteNumberOr(simulatorState.value.marketPrice, 0.5))
     );
     return simulateOrderDecision({
         config: {
@@ -54,18 +55,19 @@ const simulation = computed(() => {
         },
         target: selectedTarget.value,
         effectiveBalanceUsdc: props.budgetBreakdown.botUsableCashUsdc,
-        whaleTradeUsdc: Math.max(0, Number(simulatorState.value.whaleAmount || 0)),
+        whaleTradeUsdc: Math.max(0, toFiniteNumberOr(simulatorState.value.whaleAmount, 0)),
         marketPrice: safePrice,
         currentMarketExposureUsdc: Math.max(
             0,
-            Number(simulatorState.value.currentMarketExposure || 0)
+            toFiniteNumberOr(simulatorState.value.currentMarketExposure, 0)
         ),
         currentTargetExposureUsdc: Math.max(
             0,
-            Number(simulatorState.value.currentTargetExposure || 0)
+            toFiniteNumberOr(simulatorState.value.currentTargetExposure, 0)
         ),
         openPositionsCount: props.openPositionsCount,
-        hasExistingPositionOnMarket: Number(simulatorState.value.currentMarketExposure || 0) > 0,
+        hasExistingPositionOnMarket:
+            toFiniteNumberOr(simulatorState.value.currentMarketExposure, 0) > 0,
     });
 });
 
@@ -135,7 +137,7 @@ const protectedShortfall = computed(
                 v-model.number="simulatorState.whaleAmount"
                 type="number"
                 min="0.1"
-                step="10"
+                step="any"
                 class="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-lg pl-6 pr-2 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
               />
             </div>
@@ -143,14 +145,14 @@ const protectedShortfall = computed(
 
           <div>
             <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-              Cote ({{ Math.round(simulatorState.marketPrice * 100) }}% prob.)
+              Cote ({{ Math.round(toFiniteNumberOr(simulatorState.marketPrice, 0) * 100) }}% prob.)
             </label>
             <input
               v-model.number="simulatorState.marketPrice"
               type="number"
               min="0.01"
               max="0.99"
-              step="0.01"
+              step="any"
               class="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
             />
           </div>
@@ -191,7 +193,7 @@ const protectedShortfall = computed(
               v-model.number="simulatorState.currentMarketExposure"
               type="number"
               min="0"
-              step="10"
+              step="any"
               class="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-900 dark:text-slate-100"
             />
           </div>
@@ -201,7 +203,7 @@ const protectedShortfall = computed(
               v-model.number="simulatorState.currentTargetExposure"
               type="number"
               min="0"
-              step="10"
+              step="any"
               class="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-900 dark:text-slate-100"
             />
           </div>
@@ -282,7 +284,7 @@ const protectedShortfall = computed(
             "
           />
           <div>
-            <span class="font-semibold text-slate-700 dark:text-slate-200">{{ step.label }} :</span>
+            <span class="font-semibold text-slate-700 dark:text-slate-200">{{ formatSimulationStepLabel(step.label, idx) }} :</span>
             <span class="text-slate-500 dark:text-slate-400 ml-1">{{ step.detail }}</span>
           </div>
         </div>

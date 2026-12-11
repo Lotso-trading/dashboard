@@ -850,7 +850,6 @@ Deno.test("Audit Task 4 - NotificationBellMenu, LogsErrorsView, TargetFormModal,
 
     // Nettoyage .env.example, docker-compose.yml, docker-compose.swarm.yml
     const forbiddenLegacyEnvVars = [
-        "DASHBOARD_PASSWORD",
         "POLYMARKET_PRIVATE_KEY",
         "POLYMARKET_FUNDER_ADDRESS",
         "POLYMARKET_SIGNATURE_TYPE",

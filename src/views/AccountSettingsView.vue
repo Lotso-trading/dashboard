@@ -698,7 +698,7 @@ onMounted(async () => {
           <span>{{ profileError }}</span>
         </div>
 
-        <form @submit.prevent="handleSaveProfile" class="space-y-3.5">
+        <form @submit.prevent="handleSaveProfile" novalidate class="space-y-3.5">
           <div class="space-y-1">
             <label
               for="account-display-name"
@@ -781,7 +781,7 @@ onMounted(async () => {
           <span>{{ passwordError }}</span>
         </div>
 
-        <form @submit.prevent="handleChangePassword" class="space-y-3">
+        <form @submit.prevent="handleChangePassword" novalidate class="space-y-3">
           <div class="space-y-1">
             <label
               for="account-current-pwd"
@@ -1050,7 +1050,7 @@ onMounted(async () => {
             </div>
           </div>
 
-          <form @submit.prevent="handleEnable2faSubmit" class="space-y-3">
+          <form @submit.prevent="handleEnable2faSubmit" novalidate class="space-y-3">
             <div class="space-y-1">
               <label
                 for="account-2fa-confirm-code"
@@ -1153,7 +1153,7 @@ onMounted(async () => {
           <span>{{ notifPrefsError }}</span>
         </div>
 
-        <form @submit.prevent="handleSaveNotificationPrefs" class="space-y-4">
+        <form @submit.prevent="handleSaveNotificationPrefs" novalidate class="space-y-4">
           <div class="space-y-2.5">
             <div class="flex items-center justify-between gap-3">
               <div>
@@ -1270,7 +1270,7 @@ onMounted(async () => {
                   v-model.number="notifDraft.dailyGainAlertUsdc"
                   type="number"
                   min="0"
-                  step="1"
+                  step="any"
                   class="w-full px-3 py-1.5 text-xs font-mono tabular-nums rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f17] text-slate-900 dark:text-white"
                 />
               </div>
@@ -1287,7 +1287,7 @@ onMounted(async () => {
                   v-model.number="notifDraft.dailyLossAlertUsdc"
                   type="number"
                   min="0"
-                  step="1"
+                  step="any"
                   class="w-full px-3 py-1.5 text-xs font-mono tabular-nums rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f17] text-slate-900 dark:text-white"
                 />
               </div>

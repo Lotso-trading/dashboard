@@ -1,5 +1,5 @@
 /// <reference lib="deno.ns" />
-import { assertEquals, assertMatch } from "jsr:@std/assert";
+import { assertEquals, assertMatch, assertNotMatch } from "jsr:@std/assert";
 import {
     DEFAULT_RISK_CONFIG,
     type ExecutedTrade,
@@ -32,6 +32,15 @@ import {
     getRelativeExpiry,
     truncateAddress,
 } from "../src/utils/formatters.ts";
+import {
+    formatFixedNumber,
+    formatSimulationStepLabel,
+    hasEmptyRiskNumericInputs,
+    isEmptyNumericInput,
+    type RiskFormNumericInputs,
+    toFiniteNumberOr,
+    validateRiskFormInputs,
+} from "../src/utils/risk-form.ts";
 import { RISK_PRESETS } from "../src/utils/risk-presets.ts";
 import { computeTargetPerformance, sortTargets } from "../src/utils/targets-sort.ts";
 
@@ -662,4 +671,90 @@ Deno.test("RISK_PRESETS - tous les profils prédéfinis sont valides et sans con
         const issues = validateRiskConfigCoherence(merged);
         assertEquals(issues.length, 0);
     }
+});
+
+Deno.test("risk-form helpers - gère les champs vides v-model.number sans crash ni perte de modification", () => {
+    assertEquals(isEmptyNumericInput(""), true);
+    assertEquals(isEmptyNumericInput("   "), true);
+    assertEquals(isEmptyNumericInput(Number.NaN), true);
+    assertEquals(isEmptyNumericInput(0), false);
+    assertEquals(toFiniteNumberOr("", 2), 2);
+    assertEquals(toFiniteNumberOr(1.36, 0), 1.36);
+    assertEquals(formatFixedNumber("", 2, 0), "0.00");
+    assertEquals(formatFixedNumber(2, 2, 0), "2.00");
+    assertEquals(formatSimulationStepLabel("5. Plafonds", 3), "4. Plafonds");
+    assertEquals(formatSimulationStepLabel("4. Plancher minimum", 3), "4. Plancher minimum");
+
+    const validInputs: RiskFormNumericInputs = {
+        balancePercentDisplay: 10,
+        fixedTradeAmount: 10,
+        whaleProportionPercent: 10,
+        maxSlippage: 3,
+        maxCap: 50,
+        maxExposureMarket: 150,
+        maxExposureWhale: 300,
+        minCashReserve: 2,
+        minTradeSize: 2,
+        minWhaleTradeUsdc: 0,
+        buyCooldownSeconds: 60,
+        maxOpenPositions: 0,
+        maxDailyLossUsdc: 0,
+        minPrice: 0.05,
+        maxPrice: 0.9,
+        sellExitPercent: 100,
+        profitReinvestmentPercent: 50,
+        useAllocatedCap: false,
+        maxAllocatedCapital: 0,
+    };
+
+    assertEquals(hasEmptyRiskNumericInputs(validInputs), false);
+    assertEquals(validateRiskFormInputs(validInputs), { valid: true });
+
+    const emptiedMinTrade: RiskFormNumericInputs = {
+        ...validInputs,
+        minTradeSize: "",
+    };
+    assertEquals(hasEmptyRiskNumericInputs(emptiedMinTrade), true);
+    const minTradeErr = validateRiskFormInputs(emptiedMinTrade);
+    assertEquals(minTradeErr.valid, false);
+    if (!minTradeErr.valid) {
+        assertEquals(minTradeErr.field, "minTradeSize");
+        assertMatch(minTradeErr.error, /Plancher d'ordre minimum/);
+    }
+
+    // maxAllocatedCapital n'est validé que lorsque useAllocatedCap est actif
+    assertEquals(
+        hasEmptyRiskNumericInputs({
+            ...validInputs,
+            useAllocatedCap: false,
+            maxAllocatedCapital: "",
+        }),
+        false
+    );
+    const allocErr = validateRiskFormInputs({
+        ...validInputs,
+        useAllocatedCap: true,
+        maxAllocatedCapital: "",
+    });
+    assertEquals(allocErr.valid, false);
+});
+
+Deno.test("RiskSettingsPanel & TradeOrderSimulator - isole le simulateur hors du form, novalidate et zéro .toFixed() non protégé", async () => {
+    const [riskPanelVue, simulatorVue] = await Promise.all([
+        Deno.readTextFile(new URL("../src/components/RiskSettingsPanel.vue", import.meta.url)),
+        Deno.readTextFile(new URL("../src/components/TradeOrderSimulator.vue", import.meta.url)),
+    ]);
+
+    assertMatch(riskPanelVue, /<form\s+id="risk-settings-form"[^>]*\bnovalidate\b/);
+    assertMatch(riskPanelVue, /form="risk-settings-form"/);
+    assertNotMatch(riskPanelVue, /minTradeSize\.toFixed\(/);
+
+    // Le simulateur doit être rendu après la fermeture du formulaire de risque
+    const formCloseIdx = riskPanelVue.indexOf("</form>");
+    const simulatorMountIdx = riskPanelVue.indexOf("<TradeOrderSimulator");
+    assertEquals(formCloseIdx !== -1 && simulatorMountIdx > formCloseIdx, true);
+
+    // Plus de couple min="0.1" + step="10" bloquant sur mise baleine
+    assertMatch(simulatorVue, /v-model\.number="simulatorState\.whaleAmount"[\s\S]*?step="any"/);
+    assertMatch(simulatorVue, /formatSimulationStepLabel/);
 });

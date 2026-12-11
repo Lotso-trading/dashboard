@@ -18,6 +18,13 @@ import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { usePositionsStore } from "../stores/use-positions.store.ts";
 import { useToastsStore } from "../stores/use-toasts.store.ts";
 import { formatCurrency } from "../utils/formatters.ts";
+import {
+    formatFixedNumber,
+    hasEmptyRiskNumericInputs,
+    type RiskFormNumericInputs,
+    toFiniteNumberOr,
+    validateRiskFormInputs,
+} from "../utils/risk-form.ts";
 import { RISK_PRESETS, type RiskPresetDefinition } from "../utils/risk-presets.ts";
 import TradeOrderSimulator from "./TradeOrderSimulator.vue";
 import ActionLockWrapper from "./ui/ActionLockWrapper.vue";
@@ -126,46 +133,68 @@ function syncFormFromStore(): void {
     profitReinvestmentPercent.value = Number(cfg.profitReinvestmentPercent ?? 50.0);
 }
 
+const numericInputs = computed<RiskFormNumericInputs>(() => ({
+    balancePercentDisplay: balancePercentDisplay.value,
+    fixedTradeAmount: fixedTradeAmount.value,
+    whaleProportionPercent: whaleProportionPercent.value,
+    maxSlippage: maxSlippage.value,
+    maxCap: maxCap.value,
+    maxExposureMarket: maxExposureMarket.value,
+    maxExposureWhale: maxExposureWhale.value,
+    minCashReserve: minCashReserve.value,
+    minTradeSize: minTradeSize.value,
+    minWhaleTradeUsdc: minWhaleTradeUsdc.value,
+    buyCooldownSeconds: buyCooldownSeconds.value,
+    maxOpenPositions: maxOpenPositions.value,
+    maxDailyLossUsdc: maxDailyLossUsdc.value,
+    minPrice: minPrice.value,
+    maxPrice: maxPrice.value,
+    sellExitPercent: sellExitPercent.value,
+    profitReinvestmentPercent: profitReinvestmentPercent.value,
+    useAllocatedCap: useAllocatedCap.value,
+    maxAllocatedCapital: maxAllocatedCapital.value,
+}));
+
 const effectiveAllocatedCapital = computed(() =>
-    useAllocatedCap.value ? Math.max(0, Number(maxAllocatedCapital.value || 0)) : 0
+    useAllocatedCap.value ? Math.max(0, toFiniteNumberOr(maxAllocatedCapital.value, 0)) : 0
 );
 
 const draftConfig = computed<RiskConfig>(() => ({
     sizingMode: sizingMode.value,
     balancePercentPerTrade: Math.min(
         0.2,
-        Math.max(0.001, Number(balancePercentDisplay.value || 0.1) / 100)
+        Math.max(0.001, toFiniteNumberOr(balancePercentDisplay.value, 0.1) / 100)
     ),
-    fixedTradeAmountUsdc: Math.max(1, Number(fixedTradeAmount.value || 1)),
+    fixedTradeAmountUsdc: Math.max(1, toFiniteNumberOr(fixedTradeAmount.value, 1)),
     whaleProportionPercent: Math.min(
         1000,
-        Math.max(0.1, Number(whaleProportionPercent.value || 0.1))
+        Math.max(0.1, toFiniteNumberOr(whaleProportionPercent.value, 0.1))
     ),
-    maxSlippagePercent: Math.min(25, Math.max(0.1, Number(maxSlippage.value || 0.1))),
+    maxSlippagePercent: Math.min(25, Math.max(0.1, toFiniteNumberOr(maxSlippage.value, 0.1))),
     rejectWhenOrderbookUnavailable: rejectWhenOrderbookUnavailable.value,
-    maxCapPerTradeUsdc: Math.max(0.01, Number(maxCap.value || 0.01)),
-    maxExposurePerMarketUsdc: Math.max(0, Number(maxExposureMarket.value || 0)),
-    maxExposurePerTargetUsdc: Math.max(0, Number(maxExposureWhale.value || 0)),
-    minCashReserveUsdc: Math.max(0, Number(minCashReserve.value || 0)),
-    minTradeSizeUsdc: Math.max(0, Number(minTradeSize.value || 0)),
+    maxCapPerTradeUsdc: Math.max(0.01, toFiniteNumberOr(maxCap.value, 1)),
+    maxExposurePerMarketUsdc: Math.max(0, toFiniteNumberOr(maxExposureMarket.value, 0)),
+    maxExposurePerTargetUsdc: Math.max(0, toFiniteNumberOr(maxExposureWhale.value, 0)),
+    minCashReserveUsdc: Math.max(0, toFiniteNumberOr(minCashReserve.value, 0)),
+    minTradeSizeUsdc: Math.max(0, toFiniteNumberOr(minTradeSize.value, 0)),
     minTradeBehavior: minTradeBehavior.value,
-    minWhaleTradeUsdc: Math.max(0, Number(minWhaleTradeUsdc.value || 0)),
-    buyCooldownSeconds: Math.max(0, Math.round(Number(buyCooldownSeconds.value || 0))),
-    maxOpenPositions: Math.max(0, Math.round(Number(maxOpenPositions.value || 0))),
-    maxDailyLossUsdc: Math.max(0, Number(maxDailyLossUsdc.value || 0)),
+    minWhaleTradeUsdc: Math.max(0, toFiniteNumberOr(minWhaleTradeUsdc.value, 0)),
+    buyCooldownSeconds: Math.max(0, Math.round(toFiniteNumberOr(buyCooldownSeconds.value, 0))),
+    maxOpenPositions: Math.max(0, Math.round(toFiniteNumberOr(maxOpenPositions.value, 0))),
+    maxDailyLossUsdc: Math.max(0, toFiniteNumberOr(maxDailyLossUsdc.value, 0)),
     allowMarketAccumulation: allowMarketAccumulation.value,
-    minPrice: Number(minPrice.value || 0.01),
-    maxPrice: Number(maxPrice.value || 0.99),
+    minPrice: toFiniteNumberOr(minPrice.value, 0.01),
+    maxPrice: toFiniteNumberOr(maxPrice.value, 0.99),
     copySellOrders: copySellOrders.value,
     sellExitStrategy: sellExitStrategy.value,
-    sellExitPercent: Math.min(100, Math.max(1, Number(sellExitPercent.value || 100))),
+    sellExitPercent: Math.min(100, Math.max(1, toFiniteNumberOr(sellExitPercent.value, 100))),
     autoRedeemEnabled: autoRedeemEnabled.value,
     dryRun: serverDryRun.value,
     simulatedBalanceUsdc: Number(configStore.config?.simulatedBalanceUsdc ?? 1000),
     maxAllocatedCapitalUsdc: effectiveAllocatedCapital.value,
     profitReinvestmentPercent: Math.min(
         100,
-        Math.max(0, Number(profitReinvestmentPercent.value || 0))
+        Math.max(0, toFiniteNumberOr(profitReinvestmentPercent.value, 0))
     ),
     isBotRunning: isBotRunning.value,
     isBotOnline: isBotOnline.value,
@@ -174,6 +203,7 @@ const draftConfig = computed<RiskConfig>(() => ({
 const hasUnsavedChanges = computed(() => {
     const cfg = configStore.config;
     if (!cfg) return false;
+    if (hasEmptyRiskNumericInputs(numericInputs.value)) return true;
     const d = draftConfig.value;
     return (
         d.sizingMode !== (cfg.sizingMode ?? "PERCENT_BALANCE") ||
@@ -220,7 +250,10 @@ const previewBudget = computed(() =>
         dryRun: serverDryRun.value,
         initialCapitalUsdc: initialCapitalUsdc.value,
         maxAllocatedCapitalUsdc: effectiveAllocatedCapital.value,
-        profitReinvestmentPercent: profitReinvestmentPercent.value,
+        profitReinvestmentPercent: Math.min(
+            100,
+            Math.max(0, toFiniteNumberOr(profitReinvestmentPercent.value, 0))
+        ),
         realizedPnlUsdc: realizedPnlUsdc.value,
         peakRealizedPnlUsdc: peakRealizedPnlUsdc.value,
         totalInvestedUsdc: totalInvestedUsdc.value,
@@ -242,7 +275,7 @@ const hasBlockingErrors = computed(() =>
 function handleBudgetModeChange(enabled: boolean): void {
     if (!permissions.requireAction("modifier les réglages de risque")) return;
     useAllocatedCap.value = enabled;
-    if (enabled && maxAllocatedCapital.value <= 0) {
+    if (enabled && toFiniteNumberOr(maxAllocatedCapital.value, 0) <= 0) {
         maxAllocatedCapital.value = Math.round(metricsStore.metrics.initialCapitalUsdc || 500);
     }
 }
@@ -358,6 +391,17 @@ async function handleSave(): Promise<void> {
     if (!permissions.requireAction("enregistrer la configuration de risque")) return;
     saveError.value = "";
     saveSuccess.value = false;
+
+    const inputCheck = validateRiskFormInputs(numericInputs.value);
+    if (!inputCheck.valid) {
+        saveError.value = inputCheck.error;
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Paramètre invalide",
+            message: inputCheck.error,
+        });
+        return;
+    }
 
     const firstError = coherenceIssues.value.find((i) => i.level === "error");
     if (firstError) {
@@ -628,9 +672,10 @@ async function handleSave(): Promise<void> {
       </div>
     </div>
 
-    <form @submit.prevent="handleSave" class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
       <!-- COLONNE GAUCHE : Formulaire Structuré -->
       <div class="lg:col-span-8 space-y-4 sm:space-y-5">
+        <form id="risk-settings-form" @submit.prevent="handleSave" novalidate class="space-y-4 sm:space-y-5">
         <fieldset :disabled="!canOperate" class="space-y-4 sm:space-y-5 min-w-0 disabled:opacity-80">
         <!-- CARTE 1 : Stratégie de Taille d'Ordre -->
         <section
@@ -646,10 +691,10 @@ async function handleSave(): Promise<void> {
             <AppBadge variant="info" size="xs">
               {{
                 sizingMode === "PERCENT_BALANCE"
-                  ? `${balancePercentDisplay}% du cash bot`
+                  ? `${formatFixedNumber(balancePercentDisplay, 1, 0)}% du cash bot`
                   : sizingMode === "FIXED_USDC"
-                    ? `Fixe $${fixedTradeAmount}`
-                    : `${whaleProportionPercent}% de la baleine`
+                    ? `Fixe $${formatFixedNumber(fixedTradeAmount, 0, 0)}`
+                    : `${formatFixedNumber(whaleProportionPercent, 1, 0)}% de la baleine`
               }}
             </AppBadge>
           </div>
@@ -720,7 +765,7 @@ async function handleSave(): Promise<void> {
                   type="number"
                   min="0.1"
                   max="20"
-                  step="0.1"
+                  step="any"
                   class="w-20 bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-right font-mono font-semibold text-slate-900 dark:text-slate-100"
                 />
                 <span class="text-xs font-mono text-slate-400">%</span>
@@ -754,7 +799,7 @@ async function handleSave(): Promise<void> {
                   v-model.number="fixedTradeAmount"
                   type="number"
                   min="1"
-                  step="1"
+                  step="any"
                   class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg pl-7 pr-3 py-1.5 text-sm font-mono font-semibold text-slate-900 dark:text-slate-100"
                 />
               </div>
@@ -789,7 +834,7 @@ async function handleSave(): Promise<void> {
                   type="number"
                   min="0.1"
                   max="1000"
-                  step="0.5"
+                  step="any"
                   class="w-24 bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-right font-mono font-semibold text-slate-900 dark:text-slate-100"
                 />
                 <span class="text-xs font-mono text-slate-400">%</span>
@@ -818,7 +863,7 @@ async function handleSave(): Promise<void> {
                   v-model.number="minTradeSize"
                   type="number"
                   min="0"
-                  step="0.5"
+                  step="any"
                   class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg pl-6 pr-2.5 py-1.5 text-xs font-mono font-semibold text-slate-900 dark:text-slate-100"
                 />
               </div>
@@ -826,7 +871,7 @@ async function handleSave(): Promise<void> {
 
             <div class="space-y-1.5">
               <span class="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                Que faire si le calcul brut est inférieur à ce plancher (${{ minTradeSize.toFixed(2) }}) ?
+                Que faire si le calcul brut est inférieur à ce plancher (${{ formatFixedNumber(minTradeSize, 2, 0) }}) ?
               </span>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
@@ -841,7 +886,7 @@ async function handleSave(): Promise<void> {
                 >
                   <div class="font-bold">Forcer au minimum</div>
                   <div class="text-[10px] opacity-85 mt-0.5">
-                    Remonte la mise à ${{ minTradeSize.toFixed(2) }} (si le cash suffit).
+                    Remonte la mise à ${{ formatFixedNumber(minTradeSize, 2, 0) }} (si le cash suffit).
                   </div>
                 </button>
                 <button
@@ -856,7 +901,7 @@ async function handleSave(): Promise<void> {
                 >
                   <div class="font-bold">Ignorer le trade</div>
                   <div class="text-[10px] opacity-85 mt-0.5">
-                    Ne copie pas le trade s'il reste sous ${{ minTradeSize.toFixed(2) }}.
+                    Ne copie pas le trade s'il reste sous ${{ formatFixedNumber(minTradeSize, 2, 0) }}.
                   </div>
                 </button>
               </div>
@@ -905,7 +950,7 @@ async function handleSave(): Promise<void> {
                     v-model.number="maxAllocatedCapital"
                     type="number"
                     min="1"
-                    step="10"
+                    step="any"
                     class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg pl-7 pr-3 py-2 text-sm text-slate-900 dark:text-slate-100 font-mono font-semibold"
                   />
                 </div>
@@ -942,7 +987,7 @@ async function handleSave(): Promise<void> {
                   class="w-16 bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-right font-mono font-semibold"
                 />
                 <AppBadge variant="success" size="sm">
-                  {{ profitReinvestmentPercent }}% réinvesti · {{ 100 - profitReinvestmentPercent }}% protégé
+                  {{ toFiniteNumberOr(profitReinvestmentPercent, 0) }}% réinvesti · {{ 100 - toFiniteNumberOr(profitReinvestmentPercent, 0) }}% protégé
                 </AppBadge>
               </div>
             </div>
@@ -1046,7 +1091,7 @@ async function handleSave(): Promise<void> {
                   v-model.number="maxCap"
                   type="number"
                   min="1"
-                  step="1"
+                  step="any"
                   class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg pl-7 pr-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 font-mono"
                 />
               </div>
@@ -1065,7 +1110,7 @@ async function handleSave(): Promise<void> {
                   v-model.number="maxExposureMarket"
                   type="number"
                   min="0"
-                  step="5"
+                  step="any"
                   class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg pl-7 pr-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 font-mono"
                 />
               </div>
@@ -1084,7 +1129,7 @@ async function handleSave(): Promise<void> {
                   v-model.number="maxExposureWhale"
                   type="number"
                   min="0"
-                  step="10"
+                  step="any"
                   class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg pl-7 pr-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 font-mono"
                 />
               </div>
@@ -1108,7 +1153,7 @@ async function handleSave(): Promise<void> {
                   v-model.number="minCashReserve"
                   type="number"
                   min="0"
-                  step="1"
+                  step="any"
                   class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg pl-6 pr-2 py-1.5 text-xs font-mono"
                 />
               </div>
@@ -1143,7 +1188,7 @@ async function handleSave(): Promise<void> {
                   v-model.number="maxDailyLossUsdc"
                   type="number"
                   min="0"
-                  step="5"
+                  step="any"
                   class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg pl-6 pr-2 py-1.5 text-xs font-mono"
                 />
               </div>
@@ -1184,13 +1229,13 @@ async function handleSave(): Promise<void> {
                 Fourchette de prix acceptée (probabilité implicite)
               </span>
               <AppBadge variant="neutral" size="xs">
-                {{ Math.round(minPrice * 100) }}% – {{ Math.round(maxPrice * 100) }}%
+                {{ Math.round(toFiniteNumberOr(minPrice, 0) * 100) }}% – {{ Math.round(toFiniteNumberOr(maxPrice, 0) * 100) }}%
               </AppBadge>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label class="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
-                  Cote minimum ($0.01 – $0.98) · {{ Math.round(minPrice * 100) }}% de chance
+                  Cote minimum ($0.01 – $0.98) · {{ Math.round(toFiniteNumberOr(minPrice, 0) * 100) }}% de chance
                 </label>
                 <input
                   v-model.number="minPrice"
@@ -1203,7 +1248,7 @@ async function handleSave(): Promise<void> {
               </div>
               <div>
                 <label class="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
-                  Cote maximum ($0.02 – $0.99) · {{ Math.round(maxPrice * 100) }}% de chance
+                  Cote maximum ($0.02 – $0.99) · {{ Math.round(toFiniteNumberOr(maxPrice, 0) * 100) }}% de chance
                 </label>
                 <input
                   v-model.number="maxPrice"
@@ -1232,7 +1277,7 @@ async function handleSave(): Promise<void> {
                   type="number"
                   min="0.1"
                   max="25"
-                  step="0.1"
+                  step="any"
                   class="w-16 bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-right font-mono font-semibold"
                 />
                 <span class="text-xs font-mono text-slate-400">%</span>
@@ -1310,7 +1355,7 @@ async function handleSave(): Promise<void> {
                   v-model.number="minWhaleTradeUsdc"
                   type="number"
                   min="0"
-                  step="5"
+                  step="any"
                   class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg pl-6 pr-2 py-1.5 text-xs font-mono"
                 />
               </div>
@@ -1401,6 +1446,7 @@ async function handleSave(): Promise<void> {
           </div>
         </section>
         </fieldset>
+        </form>
 
         <!-- Encart Pédagogique : Ordre de priorité des règles -->
         <section
@@ -1471,6 +1517,7 @@ async function handleSave(): Promise<void> {
             >
               <button
                 type="submit"
+                form="risk-settings-form"
                 :disabled="!canOperate || isSaving || !hasUnsavedChanges || hasBlockingErrors"
                 class="w-full px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition disabled:opacity-40 disabled:cursor-not-allowed shadow-sm cursor-pointer inline-flex items-center justify-center gap-2"
               >
@@ -1501,7 +1548,7 @@ async function handleSave(): Promise<void> {
           </div>
         </div>
       </aside>
-    </form>
+    </div>
 
     <WalletAdjustmentModal
       v-if="isWalletModalOpen"

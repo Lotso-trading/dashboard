@@ -171,7 +171,7 @@ async function handleSubmit(): Promise<void> {
       </div>
     </div>
 
-    <form @submit.prevent="handleSubmit" class="mt-4 space-y-4">
+    <form @submit.prevent="handleSubmit" novalidate class="mt-4 space-y-4">
       <div
         v-if="successMessage"
         class="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-semibold flex items-center gap-2"

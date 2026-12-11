@@ -380,7 +380,7 @@ onMounted(() => {
       </span>
     </div>
 
-    <form @submit.prevent="handleSaveSubmit" class="space-y-6">
+    <form @submit.prevent="handleSaveSubmit" novalidate class="space-y-6">
       <!-- 1. Polymarket Wallet & Relayer / Builder -->
       <section
         class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xs space-y-5"
