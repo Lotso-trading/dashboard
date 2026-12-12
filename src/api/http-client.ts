@@ -188,10 +188,15 @@ class HttpClient {
 
     private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
         const url = `${this.baseUrl}${path}`;
+        const callerHeaders = (options.headers as Record<string, string> | undefined) || {};
+        const hasExplicitContentType = Object.keys(callerHeaders).some(
+            (key) => key.toLowerCase() === "content-type"
+        );
+        const hasBody = options.body !== undefined && options.body !== null && options.body !== "";
         const headers: Record<string, string> = {
-            "Content-Type": "application/json",
+            ...(hasBody && !hasExplicitContentType ? { "Content-Type": "application/json" } : {}),
             ...(this.bearerToken ? { Authorization: `Bearer ${this.bearerToken}` } : {}),
-            ...((options.headers as Record<string, string> | undefined) || {}),
+            ...callerHeaders,
         };
 
         const res = await fetch(url, {

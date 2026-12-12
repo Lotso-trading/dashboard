@@ -445,7 +445,8 @@ Deno.test("WebSocketClient - reconnexion en mode guest après logout() et récep
 
 Deno.test("HttpClient V2 - endpoints account, users, system-config, logs, notifications et AddTargetRawInput", async () => {
     const originalFetch = globalThis.fetch;
-    const requests: Array<{ method: string; url: string; body: unknown }> = [];
+    const requests: Array<{ method: string; url: string; body: unknown; hasContentType: boolean }> =
+        [];
     const sampleUser = createMockUser();
     const sampleSession: UserSessionInfo = {
         sessionId: "sess-1",
@@ -463,7 +464,8 @@ Deno.test("HttpClient V2 - endpoints account, users, system-config, logs, notifi
             const urlStr = String(url);
             const method = (init?.method ?? "GET").toUpperCase();
             const parsedBody = init?.body ? JSON.parse(String(init.body)) : undefined;
-            requests.push({ method, url: urlStr, body: parsedBody });
+            const hasContentType = new Headers(init?.headers).has("content-type");
+            requests.push({ method, url: urlStr, body: parsedBody, hasContentType });
 
             if (urlStr === "/api/auth/setup/status") {
                 return Promise.resolve(jsonResponse({ setupRequired: false }));
@@ -678,6 +680,21 @@ Deno.test("HttpClient V2 - endpoints account, users, system-config, logs, notifi
             requests.some((r) => r.method === "DELETE" && r.url === "/api/logs/prune?days=14"),
             true
         );
+        for (const req of requests) {
+            if (req.body === undefined) {
+                assertEquals(
+                    req.hasContentType,
+                    false,
+                    `Bodyless ${req.method} ${req.url} must not set Content-Type`
+                );
+            } else {
+                assertEquals(
+                    req.hasContentType,
+                    true,
+                    `JSON ${req.method} ${req.url} must set Content-Type`
+                );
+            }
+        }
     } finally {
         globalThis.fetch = originalFetch;
     }
