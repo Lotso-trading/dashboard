@@ -46,6 +46,25 @@ export function computeNumericRange(values: readonly number[], minPad = 10): Num
     };
 }
 
+export function computeTightNumericRange(
+    values: readonly number[],
+    minPad = 10,
+    clampMinZero = true
+): NumericRange {
+    const finite = values.filter((v) => Number.isFinite(v));
+    if (finite.length === 0) {
+        return { min: 0, max: minPad };
+    }
+    const minRaw = Math.min(...finite);
+    const maxRaw = Math.max(...finite);
+    const span = maxRaw - minRaw;
+    const pad = span > 0 ? span * 0.12 : minPad;
+    const rawMin = minRaw - pad;
+    const min = clampMinZero && minRaw >= 0 ? Math.max(0, Math.floor(rawMin)) : Math.floor(rawMin);
+    const max = Math.ceil(maxRaw + pad);
+    return max <= min ? { min, max: min + minPad } : { min, max };
+}
+
 export function mapXCoord(
     timestamp: number,
     timeRange: NumericRange,
@@ -116,9 +135,9 @@ export function buildTimeAxisTicks(
     return ticks;
 }
 
-export function formatCompactAxisUsd(val: number): string {
+export function formatCompactAxisUsd(val: number, signed = true): string {
     const abs = Math.abs(val);
-    const sign = val < 0 ? "-" : val > 0 ? "+" : "";
+    const sign = val < 0 ? "-" : signed && val > 0 ? "+" : "";
     if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(1)}M`;
     if (abs >= 1000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
     return `${sign}$${abs}`;

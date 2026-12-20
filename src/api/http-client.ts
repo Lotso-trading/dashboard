@@ -12,6 +12,7 @@ import type {
     OpenPosition,
     PerformanceDashboardQuery,
     PerformanceDashboardResponse,
+    PerformanceWindow,
     PeriodSummaryQueryParsed,
     PeriodSummaryResponse,
     PublicSystemConfigView,
@@ -122,6 +123,45 @@ export interface PerformancePoint {
     myCumulativePnlUsdc: number;
     portfolioValueUsdc: number;
     whaleCumulativeUsdc: number;
+}
+
+export interface OfficialWhalePnlPoint {
+    readonly timestamp: number;
+    readonly totalPnlUsdc: number;
+    readonly realizedPnlUsdc: number;
+    readonly unrealizedPnlUsdc: number;
+    readonly volumeUsdc: number;
+    readonly roiPercent: number;
+    readonly positionsValueUsdc: number;
+}
+
+export interface OfficialWhaleSummaryRow {
+    readonly targetAddress: string;
+    readonly targetAlias: string;
+    readonly walletAddress: string;
+    readonly lastTimestamp: number;
+    readonly totalPnlUsdc: number;
+    readonly realizedPnlUsdc: number;
+    readonly unrealizedPnlUsdc: number | null;
+    readonly periodDeltaPnlUsdc: number;
+    readonly volumeUsdc: number;
+    readonly tradeCount: number;
+    readonly roiPercent: number;
+    readonly positionsValueUsdc: number | null;
+    readonly biggestWinUsdc: number | null;
+}
+
+export interface OfficialWhalePnlResponse {
+    readonly period: PerformanceWindow;
+    readonly targetAddress: string;
+    readonly timeRange: {
+        readonly min: number;
+        readonly max: number;
+    };
+    readonly totalWhalesWithData: number;
+    readonly lastSyncedAt: number | null;
+    readonly series: readonly OfficialWhalePnlPoint[];
+    readonly whales: readonly OfficialWhaleSummaryRow[];
 }
 
 export class ApiError extends Error {
@@ -796,6 +836,27 @@ class HttpClient {
             const queryString = query.toString() ? `?${query.toString()}` : "";
             return this.request<PerformanceDashboardResponse>(
                 `/metrics/performance-dashboard${queryString}`
+            );
+        });
+    }
+
+    async getOfficialWhalePnl(
+        params: { period?: PerformanceWindow; targetAddress?: string; maxPoints?: number } = {}
+    ): Promise<OfficialWhalePnlResponse> {
+        const wsPayload: Record<string, unknown> = {};
+        if (params.period) wsPayload.period = params.period;
+        if (params.targetAddress) wsPayload.targetAddress = params.targetAddress;
+        if (params.maxPoints !== undefined) wsPayload.maxPoints = params.maxPoints;
+
+        return await this.transportRequest("whale-snapshots:official-pnl", wsPayload, () => {
+            const query = new URLSearchParams();
+            if (params.period) query.set("period", params.period);
+            if (params.targetAddress) query.set("targetAddress", params.targetAddress);
+            if (params.maxPoints !== undefined) query.set("maxPoints", String(params.maxPoints));
+
+            const queryString = query.toString() ? `?${query.toString()}` : "";
+            return this.request<OfficialWhalePnlResponse>(
+                `/whale-trades/official-pnl${queryString}`
             );
         });
     }

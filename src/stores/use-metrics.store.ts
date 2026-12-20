@@ -5,7 +5,12 @@ import type {
 } from "@lotso-trading/shared";
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { api, type GlobalMetrics, type PerformancePoint } from "../api/http-client.ts";
+import {
+    api,
+    type GlobalMetrics,
+    type OfficialWhalePnlResponse,
+    type PerformancePoint,
+} from "../api/http-client.ts";
 import { readStoredEnum, readStoredJson, usePersistedRef } from "../utils/filter-storage.ts";
 import {
     ALL_REJECTION_CATEGORIES,
@@ -35,7 +40,7 @@ export interface RejectionChartFilterState {
 export type WhaleBreakdownSortKey = "botPnlUsdc" | "replicatedCount" | "rejectedCount";
 
 const PERFORMANCE_WINDOWS: readonly PerformanceWindow[] = ["1H", "24H", "3J", "1M", "ALL"];
-const SCALE_MODES: readonly PerformanceScaleMode[] = ["PNL_USD", "ROI_PERCENT"];
+const SCALE_MODES: readonly PerformanceScaleMode[] = ["CAPITAL_USD", "PNL_USD", "ROI_PERCENT"];
 const WHALE_SORT_KEYS: readonly WhaleBreakdownSortKey[] = [
     "botPnlUsdc",
     "replicatedCount",
@@ -43,7 +48,7 @@ const WHALE_SORT_KEYS: readonly WhaleBreakdownSortKey[] = [
 ];
 
 const STORAGE_KEY_DASHBOARD_FILTER = "pm_cockpit_dashboard_filter";
-const STORAGE_KEY_BOT_CHART_FILTER = "pm_cockpit_bot_chart_filter";
+const STORAGE_KEY_BOT_CHART_FILTER = "pm_cockpit_bot_chart_filter_v2";
 const STORAGE_KEY_REJECTION_CHART_FILTER = "pm_cockpit_rejection_chart_filter";
 const STORAGE_KEY_WHALE_SORT = "pm_cockpit_whale_sort_by";
 
@@ -57,11 +62,11 @@ function createDefaultDashboardFilter(): DashboardChartFilterState {
 
 function createDefaultBotChartFilter(): BotChartFilterState {
     return {
-        scaleMode: "PNL_USD",
+        scaleMode: "CAPITAL_USD",
         showBotLine: true,
         showWhaleLine: true,
         showCapitalLine: false,
-        showMarkers: true,
+        showMarkers: false,
     };
 }
 
@@ -106,13 +111,13 @@ function sanitizeBotChartFilter(raw: unknown): BotChartFilterState | null {
         typeof obj.scaleMode === "string" &&
         (SCALE_MODES as readonly string[]).includes(obj.scaleMode)
             ? (obj.scaleMode as PerformanceScaleMode)
-            : "PNL_USD";
+            : "CAPITAL_USD";
     return {
         scaleMode,
         showBotLine: typeof obj.showBotLine === "boolean" ? obj.showBotLine : true,
         showWhaleLine: typeof obj.showWhaleLine === "boolean" ? obj.showWhaleLine : true,
         showCapitalLine: typeof obj.showCapitalLine === "boolean" ? obj.showCapitalLine : false,
-        showMarkers: typeof obj.showMarkers === "boolean" ? obj.showMarkers : true,
+        showMarkers: typeof obj.showMarkers === "boolean" ? obj.showMarkers : false,
     };
 }
 
@@ -148,6 +153,10 @@ export const useMetricsStore = defineStore("metrics", () => {
     const performanceHistory = ref<PerformancePoint[]>([]);
     const performanceDashboard = ref<PerformanceDashboardResponse | null>(null);
     const performanceDashboardError = ref<string | null>(null);
+    const officialWhalePnl = ref<OfficialWhalePnlResponse | null>(null);
+    const officialWhalePnlError = ref<string | null>(null);
+    const isOfficialWhalePnlLoading = ref(false);
+    let officialWhaleRequestSeq = 0;
     const dashboardFilter = usePersistedRef<DashboardChartFilterState>(
         STORAGE_KEY_DASHBOARD_FILTER,
         readStoredJson(
@@ -230,6 +239,39 @@ export const useMetricsStore = defineStore("metrics", () => {
         }
     }
 
+    async function fetchOfficialWhalePnl(silent = false): Promise<void> {
+        const requestSeq = ++officialWhaleRequestSeq;
+        if (!silent) {
+            isOfficialWhalePnlLoading.value = true;
+            officialWhalePnlError.value = null;
+        }
+        try {
+            const next = await api.getOfficialWhalePnl({
+                period: dashboardFilter.value.period,
+                targetAddress: dashboardFilter.value.targetAddress,
+                maxPoints: 200,
+            });
+            if (requestSeq !== officialWhaleRequestSeq) {
+                return;
+            }
+            officialWhalePnl.value = next;
+            officialWhalePnlError.value = null;
+        } catch (err: unknown) {
+            if (requestSeq !== officialWhaleRequestSeq) {
+                return;
+            }
+            officialWhalePnlError.value =
+                err instanceof Error && err.message.trim().length > 0
+                    ? err.message
+                    : "Impossible de charger la courbe officielle des baleines.";
+            console.warn("[MetricsStore] Erreur chargement courbe officielle baleines:", err);
+        } finally {
+            if (requestSeq === officialWhaleRequestSeq) {
+                isOfficialWhalePnlLoading.value = false;
+            }
+        }
+    }
+
     function getActiveDashboardQueryParams(): {
         period: PerformanceWindow;
         targetAddress: string;
@@ -285,12 +327,12 @@ export const useMetricsStore = defineStore("metrics", () => {
 
     async function setDashboardPeriod(period: PerformanceWindow): Promise<void> {
         dashboardFilter.value.period = period;
-        await fetchPerformanceDashboard();
+        await Promise.all([fetchPerformanceDashboard(), fetchOfficialWhalePnl(true)]);
     }
 
     async function setDashboardTarget(targetAddress: string): Promise<void> {
         dashboardFilter.value.targetAddress = targetAddress;
-        await fetchPerformanceDashboard();
+        await Promise.all([fetchPerformanceDashboard(), fetchOfficialWhalePnl(true)]);
     }
 
     async function toggleDashboardCategory(category: RejectionCategory): Promise<void> {
@@ -348,7 +390,7 @@ export const useMetricsStore = defineStore("metrics", () => {
         botChartFilter.value = createDefaultBotChartFilter();
         rejectionChartFilter.value = createDefaultRejectionChartFilter();
         whaleBreakdownSortBy.value = "botPnlUsdc";
-        await fetchPerformanceDashboard();
+        await Promise.all([fetchPerformanceDashboard(), fetchOfficialWhalePnl(true)]);
     }
 
     async function resetSimulation(): Promise<boolean> {
@@ -371,6 +413,9 @@ export const useMetricsStore = defineStore("metrics", () => {
         performanceHistory,
         performanceDashboard,
         performanceDashboardError,
+        officialWhalePnl,
+        officialWhalePnlError,
+        isOfficialWhalePnlLoading,
         dashboardFilter,
         botChartFilter,
         rejectionChartFilter,
@@ -379,6 +424,7 @@ export const useMetricsStore = defineStore("metrics", () => {
         isDashboardLoading,
         fetchMetrics,
         fetchPerformanceDashboard,
+        fetchOfficialWhalePnl,
         getActiveDashboardQueryParams,
         handleMetricsUpdated,
         handlePerformanceDashboardUpdated,

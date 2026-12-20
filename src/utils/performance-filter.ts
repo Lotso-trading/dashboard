@@ -2,7 +2,7 @@ import type { RejectionCategory } from "@lotso-trading/shared";
 import type { PerformancePoint } from "../api/http-client.ts";
 
 export type TimeFilterPeriod = "1H" | "24H" | "3J" | "1M" | "ALL";
-export type PerformanceScaleMode = "PNL_USD" | "ROI_PERCENT";
+export type PerformanceScaleMode = "CAPITAL_USD" | "PNL_USD" | "ROI_PERCENT";
 
 export const ALL_REJECTION_CATEGORIES: readonly RejectionCategory[] = [
     "CAPITAL_BALANCE",

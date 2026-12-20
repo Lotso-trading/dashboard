@@ -388,6 +388,7 @@ Deno.test("useMetricsStore - persiste filtres cockpit, courbes, marqueurs, caté
         }),
     });
     const origGetPerf = api.getPerformanceDashboard;
+    const origGetOfficial = api.getOfficialWhalePnl;
 
     try {
         const emptyResponse: PerformanceDashboardResponse = {
@@ -411,6 +412,19 @@ Deno.test("useMetricsStore - persiste filtres cockpit, courbes, marqueurs, caté
             whaleBreakdown: [],
         };
         api.getPerformanceDashboard = async () => emptyResponse;
+        let officialFetchCount = 0;
+        api.getOfficialWhalePnl = async (params) => {
+            officialFetchCount++;
+            return {
+                period: params?.period ?? "ALL",
+                targetAddress: params?.targetAddress ?? "ALL",
+                timeRange: { min: 0, max: 1000 },
+                totalWhalesWithData: 0,
+                lastSyncedAt: null,
+                series: [],
+                whales: [],
+            };
+        };
 
         setActivePinia(createPinia());
         const store1 = useMetricsStore();
@@ -440,7 +454,7 @@ Deno.test("useMetricsStore - persiste filtres cockpit, courbes, marqueurs, caté
             showBotLine: true,
             showWhaleLine: false,
             showCapitalLine: true,
-            showMarkers: false,
+            showMarkers: true,
         });
         assertEquals(store2.rejectionChartFilter, {
             showBotReal: true,
@@ -453,10 +467,13 @@ Deno.test("useMetricsStore - persiste filtres cockpit, courbes, marqueurs, caté
         assertEquals(store2.dashboardFilter.period, "ALL");
         assertEquals(store2.dashboardFilter.targetAddress, "ALL");
         assertEquals(store2.dashboardFilter.categories, [...ALL_REJECTION_CATEGORIES]);
-        assertEquals(store2.botChartFilter.scaleMode, "PNL_USD");
+        assertEquals(store2.botChartFilter.scaleMode, "CAPITAL_USD");
+        assertEquals(store2.botChartFilter.showMarkers, false);
         assertEquals(store2.whaleBreakdownSortBy, "botPnlUsdc");
+        assertEquals(officialFetchCount >= 2, true);
     } finally {
         api.getPerformanceDashboard = origGetPerf;
+        api.getOfficialWhalePnl = origGetOfficial;
         restore();
     }
 });
