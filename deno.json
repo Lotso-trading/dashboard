@@ -1,6 +1,6 @@
 {
     "name": "@lotso-trading/dashboard",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "build": "0",
     "exports": "./src/main.ts",
     "imports": {

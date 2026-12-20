@@ -1,3 +1,10 @@
+## [1.4.0](https://github.com/Lotso-trading/dashboard/compare/v1.3.0...v1.4.0) (2026-12-20)
+
+### ✨ Features
+
+* **styles:** add Tailwind CSS parser configuration for directives ([673903a](https://github.com/Lotso-trading/dashboard/commit/673903a6ae080a9982ac8d5e37825b62633bb564))
+* **styles:** integrate Tailwind CSS and add custom styles for dark mode ([8c69077](https://github.com/Lotso-trading/dashboard/commit/8c69077f835e1b122037d753be15337e4d6e9483))
+
 ## [1.3.0](https://github.com/Lotso-trading/dashboard/compare/v1.2.0...v1.3.0) (2026-12-20)
 
 ### ✨ Features
