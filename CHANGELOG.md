@@ -1,3 +1,31 @@
+## [1.2.0](https://github.com/Lotso-trading/dashboard/compare/v1.1.0...v1.2.0) (2026-12-11)
+
+### ✨ Features
+
+* **dashboard:** add Account/2FA settings, Users RBAC admin and DB System Config views ([fcda8df](https://github.com/Lotso-trading/dashboard/commit/fcda8df21e15a92e7a6196733349194dc1459863))
+* **dashboard:** add per-whale full controls, native web notifications, logs console and UI polish ([b2e445b](https://github.com/Lotso-trading/dashboard/commit/b2e445b04f1931af9e80fe7405bc82a919a143d2))
+* **dashboard:** add V2 auth with 2FA, RBAC permissions, global toasts and error handling ([6c9a5de](https://github.com/Lotso-trading/dashboard/commit/6c9a5de97e1e8d7f3339029a826a6e2b3d99667a))
+* **dashboard:** enable public read-only views, RBAC action locks, toasts and login/setup modal ([21befd6](https://github.com/Lotso-trading/dashboard/commit/21befd64e5306bfe0d52c7500ae9aab41229e777))
+* **simulator:** enhance risk simulation with numeric input validation ([01c7aa4](https://github.com/Lotso-trading/dashboard/commit/01c7aa4b044628ab5ddb7665c8b40fdc2cdfba5c))
+* **tests:** add readOptionalMonorepoFile function for safer file reads ([ce9ac08](https://github.com/Lotso-trading/dashboard/commit/ce9ac08bf8f78b0398396478c94f8c6d371ef09a))
+
+### 🐛 Bug Fixes
+
+* **dashboard:** add form novalidate and polish notification store/chime ([d536e87](https://github.com/Lotso-trading/dashboard/commit/d536e8768aa363a3f3f70be7b389acced58ac827))
+* **dashboard:** address final whole-branch review findings ([c0a5725](https://github.com/Lotso-trading/dashboard/commit/c0a57257f1cdda6b17cc57adbd09ed76e67ed05a))
+* **dashboard:** handle password-change full session revocation and polish Task 3 views ([ce8d066](https://github.com/Lotso-trading/dashboard/commit/ce8d066eed924df45421543c315bfc474b83cc15))
+
+### ♻️ Code Refactoring
+
+* **compilerOptions:** simplify lib array formatting ([e5847fd](https://github.com/Lotso-trading/dashboard/commit/e5847fdb697727ca17b3b934462bea7e305ade81))
+* **release:** update prepareCmd to handle version and build fields ([d12a3d5](https://github.com/Lotso-trading/dashboard/commit/d12a3d5016fa88bbbfcdd28d6d75c70e70885369))
+* **ui:** remove unnecessary overflow-x-auto class from chart container ([d2363c3](https://github.com/Lotso-trading/dashboard/commit/d2363c3ccae0232d7d8c7f6889e846872d53933a))
+
+### 📦 Dependencies
+
+* **deps:** update @lotso-trading/shared and related dependencies ([3f9619a](https://github.com/Lotso-trading/dashboard/commit/3f9619acc1a6c8b0e9fbfb801b5e517ebfd1ef53))
+* **deps:** update @lotso-trading/shared to version 1.2.1 ([830fd49](https://github.com/Lotso-trading/dashboard/commit/830fd496334272853c5208149751ce6412b60bbd))
+
 ## [1.1.0](https://github.com/Lotso-trading/dashboard/compare/v1.0.0...v1.1.0) (2026-12-06)
 
 ### ✨ Features
