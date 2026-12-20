@@ -60,14 +60,14 @@ class WebSocketClient {
     private readyWaiters: Set<(connected: boolean) => void> = new Set();
     private lastSubscription: Record<string, unknown> | null = null;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    private unauthorizedHandler: (() => Promise<boolean> | boolean | void) | null = null;
+    private unauthorizedHandler: (() => Promise<boolean> | boolean | undefined) | null = null;
     private consecutiveUnauthorizedCloses = 0;
     private shouldReconnect = true;
     private activated = false;
     private requestCounter = 0;
     public readonly isConnected = ref(false);
 
-    setOnUnauthorized(handler: (() => Promise<boolean> | boolean | void) | null): void {
+    setOnUnauthorized(handler: (() => Promise<boolean> | boolean | undefined) | null): void {
         this.unauthorizedHandler = handler;
     }
 

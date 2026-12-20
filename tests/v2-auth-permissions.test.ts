@@ -951,10 +951,7 @@ Deno.test("Login page navigation (#login + returnTo + /login + délai refresh pr
         assertEquals(computeProactiveRefreshDelayMs(now - 10_000, now), 5_000);
         assertEquals(computeProactiveRefreshDelayMs(now + 100_000, now), 80_000);
         assertEquals(computeProactiveRefreshDelayMs(now + 3_600_000, now), 3_480_000);
-        assertEquals(
-            computeProactiveRefreshDelayMs(now + 86_400_000 * 60, now),
-            2_147_483_647
-        );
+        assertEquals(computeProactiveRefreshDelayMs(now + 86_400_000 * 60, now), 2_147_483_647);
     } finally {
         authStore.clearRefreshTimer();
         globalThis.fetch = originalFetch;

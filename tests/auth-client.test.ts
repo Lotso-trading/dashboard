@@ -330,7 +330,9 @@ Deno.test("Refresh token - single-flight sur 5 requêtes 401 concurrentes + retr
                                 tokenType: "Bearer",
                                 accessToken: "old-jwt",
                                 expiresAt: Date.now() + 3600_000,
-                                refreshExpiresAt: new Date(Date.now() + 86_400_000 * 30).toISOString(),
+                                refreshExpiresAt: new Date(
+                                    Date.now() + 86_400_000 * 30
+                                ).toISOString(),
                                 user: testUser,
                             },
                         }),
@@ -533,7 +535,10 @@ Deno.test("Refresh token - 401 expire la session une seule fois, erreur transito
         refreshMode = "401";
         refreshCalls = 0;
         const outcomes = await Promise.allSettled([api.getMyAccount(), api.getUsers()]);
-        assertEquals(outcomes.every((o) => o.status === "rejected"), true);
+        assertEquals(
+            outcomes.every((o) => o.status === "rejected"),
+            true
+        );
         assertEquals(refreshCalls, 1);
         assertEquals(authStore.isAuthenticated, false);
         assertEquals(authStore.refreshExpiresAt, null);
@@ -659,7 +664,11 @@ Deno.test("WS UNAUTHORIZED RPC et fermeture 4001 déclenchent refresh single-fli
         }
 
         send(raw: string): void {
-            const frame = JSON.parse(raw) as { event?: string; requestId?: string; action?: string };
+            const frame = JSON.parse(raw) as {
+                event?: string;
+                requestId?: string;
+                action?: string;
+            };
             if (frame.event === "ws:request" && frame.requestId && frame.action === "metrics:get") {
                 queueMicrotask(() => {
                     if (refreshCalls === 0) {

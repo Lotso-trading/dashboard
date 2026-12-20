@@ -229,7 +229,7 @@ export function isProtectedHash(hash: string): boolean {
 
 export function sanitizeReturnToHash(returnTo?: string | null): string {
     const trimmed = returnTo?.trim() ?? "";
-    if (!trimmed || !trimmed.startsWith("#")) return "#synthesis";
+    if (!trimmed?.startsWith("#")) return "#synthesis";
     if (trimmed.toLowerCase() === LOGIN_HASH) return "#synthesis";
     return trimmed;
 }
