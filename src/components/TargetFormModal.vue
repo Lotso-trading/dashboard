@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { SizingMode, TargetTrader } from "@lotso-trading/shared";
+import { computeAdaptivePercent, type SizingMode, type TargetTrader } from "@lotso-trading/shared";
 import { computed, reactive, ref, watch } from "vue";
 import { usePermissions } from "../composables/use-permissions.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
@@ -85,6 +85,19 @@ const estimatedSampleOrder = computed(() => {
         return Math.min(effectiveCap, 250 * (prop / 100) * weight);
     }
 
+    if (effectiveSizingMode.value === "ADAPTIVE") {
+        const minPct =
+            draft.adaptiveMinDisplay.trim() !== "" && Number(draft.adaptiveMinDisplay) > 0
+                ? Number(draft.adaptiveMinDisplay)
+                : (cfg.adaptiveMinPercent ?? 5);
+        const maxPct =
+            draft.adaptiveMaxDisplay.trim() !== "" && Number(draft.adaptiveMaxDisplay) > 0
+                ? Number(draft.adaptiveMaxDisplay)
+                : (cfg.adaptiveMaxPercent ?? 20);
+        const pct = computeAdaptivePercent(250, minPct, maxPct, cfg.adaptiveThresholdUsdc ?? 250);
+        return Math.min(effectiveCap, 250 * (pct / 100) * weight);
+    }
+
     const base = cfg.simulatedBalanceUsdc || 1000;
     const pctRatio =
         draft.balancePercentDisplay.trim() !== "" && Number(draft.balancePercentDisplay) > 0
@@ -116,6 +129,8 @@ async function handleSubmit(): Promise<void> {
         globalConfig: {
             minPrice: configStore.config.minPrice,
             maxPrice: configStore.config.maxPrice,
+            adaptiveMinPercent: configStore.config.adaptiveMinPercent,
+            adaptiveMaxPercent: configStore.config.adaptiveMaxPercent,
         },
     });
 
@@ -350,6 +365,7 @@ async function handleSubmit(): Promise<void> {
               <option value="PERCENT_BALANCE">% de votre cash (PERCENT_BALANCE)</option>
               <option value="FIXED_USDC">Montant fixe ($) (FIXED_USDC)</option>
               <option value="PROPORTIONAL_TO_WHALE">% de sa mise (PROPORTIONAL_TO_WHALE)</option>
+              <option value="ADAPTIVE">Adaptatif selon mise baleine (ADAPTIVE)</option>
             </select>
           </div>
 
@@ -409,6 +425,37 @@ async function handleSubmit(): Promise<void> {
               :placeholder="`Défaut global (${configStore.config.whaleProportionPercent}%)`"
               class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs font-mono"
             />
+          </div>
+
+          <div v-if="effectiveSizingMode === 'ADAPTIVE'" class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Adaptatif min (% · 0.1–100)
+              </label>
+              <input
+                v-model="draft.adaptiveMinDisplay"
+                type="number"
+                min="0.1"
+                max="100"
+                step="0.1"
+                :placeholder="`Global (${configStore.config.adaptiveMinPercent ?? 5}%)`"
+                class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Adaptatif max (% · 0.1–100)
+              </label>
+              <input
+                v-model="draft.adaptiveMaxDisplay"
+                type="number"
+                min="0.1"
+                max="100"
+                step="0.1"
+                :placeholder="`Global (${configStore.config.adaptiveMaxPercent ?? 20}%)`"
+                class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs font-mono"
+              />
+            </div>
           </div>
 
           <div>
@@ -671,6 +718,127 @@ async function handleSubmit(): Promise<void> {
               <option value="NO">Désactivé pour cette cible</option>
             </select>
           </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Slippage favorable max (% · 0–100)
+            </label>
+            <input
+              v-model="draft.maxNegativeSlippagePercent"
+              type="number"
+              min="0"
+              max="100"
+              step="0.5"
+              :placeholder="`Défaut global (${configStore.config.maxNegativeSlippagePercent ?? 5}%)`"
+              class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs font-mono"
+            />
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Horizon max avant résolution (jours · 0 = illimité)
+            </label>
+            <input
+              v-model="draft.maxResolutionDays"
+              type="number"
+              min="0"
+              max="3650"
+              step="1"
+              :placeholder="`Défaut global (${configStore.config.maxResolutionDays ?? 0}j)`"
+              class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs font-mono"
+            />
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Type d'exécution BUY (CLOB)
+            </label>
+            <select
+              v-model="draft.orderExecutionType"
+              class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-slate-100 cursor-pointer"
+            >
+              <option value="">
+                Hériter du global ({{ configStore.config.orderExecutionType ?? "FAK" }})
+              </option>
+              <option value="FAK">FAK (Exécution immédiate partielle autorisée)</option>
+              <option value="FOK">FOK (Tout ou rien immédiat)</option>
+              <option value="GTC">GTC (Maker passif au carnet)</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Take Profit (% · 0 = off)
+              </label>
+              <input
+                v-model="draft.takeProfitPercent"
+                type="number"
+                min="0"
+                max="1000"
+                step="1"
+                :placeholder="`Global (${configStore.config.takeProfitPercent ?? 0}%)`"
+                class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Stop Loss (% · 0 = off)
+              </label>
+              <input
+                v-model="draft.stopLossPercent"
+                type="number"
+                min="0"
+                max="99"
+                step="1"
+                :placeholder="`Global (${configStore.config.stopLossPercent ?? 0}%)`"
+                class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs font-mono"
+              />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Trailing Stop (% · 0 = off)
+              </label>
+              <input
+                v-model="draft.trailingStopPercent"
+                type="number"
+                min="0"
+                max="99"
+                step="1"
+                :placeholder="`Global (${configStore.config.trailingStopPercent ?? 0}%)`"
+                class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Durée max détention (h · 0 = off)
+              </label>
+              <input
+                v-model="draft.maxHoldHours"
+                type="number"
+                min="0"
+                max="8760"
+                step="1"
+                :placeholder="`Global (${configStore.config.maxHoldHours ?? 0}h)`"
+                class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs font-mono"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div>
+            <div class="text-xs font-semibold text-slate-900 dark:text-white">
+              Protéger contre l'auto-désactivation par Score Baleine
+            </div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">
+              Empêche le moteur de scoring de mettre cette cible en pause automatiquement.
+            </p>
+          </div>
+          <AppToggle v-model="draft.autoScoringExcluded" active-color="indigo" size="sm" />
         </div>
       </div>
 

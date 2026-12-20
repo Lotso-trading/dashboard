@@ -148,6 +148,8 @@ export const useMetricsStore = defineStore("metrics", () => {
         availableCashUsdc: 100,
         totalPortfolioValueUsdc: 100,
         activeTargetsCount: 0,
+        consecutiveWins: 0,
+        consecutiveLosses: 0,
     });
 
     const performanceHistory = ref<PerformancePoint[]>([]);

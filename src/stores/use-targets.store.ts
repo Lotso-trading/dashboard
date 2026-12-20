@@ -33,6 +33,9 @@ export const useTargetsStore = defineStore("targets", () => {
 
     const targets = ref<TargetTrader[]>([]);
     const isLoading = ref(false);
+    const isEvaluatingScores = ref(false);
+    const evaluatingTargetId = ref<string | null>(null);
+    const resettingCircuitBreakerId = ref<string | null>(null);
 
     // Filtres, tri & pagination de l'onglet Cibles & Baleines
     const viewMode = usePersistedRef<TargetsViewMode>(
@@ -147,6 +150,41 @@ export const useTargetsStore = defineStore("targets", () => {
         targets.value = targets.value.filter((t) => t.id !== id);
     }
 
+    async function evaluateAllScores(): Promise<TargetTrader[]> {
+        isEvaluatingScores.value = true;
+        try {
+            const updated = await api.evaluateTargetScores();
+            for (const item of updated) {
+                handleTargetUpdated(item);
+            }
+            return updated;
+        } finally {
+            isEvaluatingScores.value = false;
+        }
+    }
+
+    async function evaluateTargetScore(id: string): Promise<TargetTrader> {
+        evaluatingTargetId.value = id;
+        try {
+            const updated = await api.evaluateTargetScore(id);
+            handleTargetUpdated(updated);
+            return updated;
+        } finally {
+            evaluatingTargetId.value = null;
+        }
+    }
+
+    async function resetTargetCircuitBreaker(id: string): Promise<TargetTrader> {
+        resettingCircuitBreakerId.value = id;
+        try {
+            const updated = await api.resetTargetCircuitBreaker(id);
+            handleTargetUpdated(updated);
+            return updated;
+        } finally {
+            resettingCircuitBreakerId.value = null;
+        }
+    }
+
     function handleTargetUpdated(updated: TargetTrader): void {
         const index = targets.value.findIndex((t) => t.id === updated.id);
         if (index !== -1) {
@@ -177,6 +215,9 @@ export const useTargetsStore = defineStore("targets", () => {
     return {
         targets,
         isLoading,
+        isEvaluatingScores,
+        evaluatingTargetId,
+        resettingCircuitBreakerId,
         viewMode,
         sortBy,
         sortOrder,
@@ -199,6 +240,9 @@ export const useTargetsStore = defineStore("targets", () => {
         toggleTarget,
         updateTarget,
         removeTarget,
+        evaluateAllScores,
+        evaluateTargetScore,
+        resetTargetCircuitBreaker,
         handleTargetUpdated,
         handleTargetCreated,
         handleTargetDeleted,

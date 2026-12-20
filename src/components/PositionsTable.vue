@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { type OpenPosition, resolveEffectiveTargetRules } from "@lotso-trading/shared";
 import { computed, onMounted, ref } from "vue";
 import { usePermissions } from "../composables/use-permissions.ts";
+import { useConfigStore } from "../stores/use-config.store.ts";
 import { useLast24hSummaryStore } from "../stores/use-last-24h-summary.store.ts";
 import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { type OpenPositionSortField, usePositionsStore } from "../stores/use-positions.store.ts";
+import { useTargetsStore } from "../stores/use-targets.store.ts";
 import {
     formatCurrency,
     formatLocalIsoDate,
@@ -29,8 +32,29 @@ const emit = defineEmits<(e: "navigate", tab: "CLOSED_JOURNAL") => void>();
 const positionsStore = usePositionsStore();
 const last24hStore = useLast24hSummaryStore();
 const metricsStore = useMetricsStore();
+const configStore = useConfigStore();
+const targetsStore = useTargetsStore();
 const permissions = usePermissions();
 const { canOperate } = permissions;
+
+function getEffectiveExitBadgeSummary(position: OpenPosition): string[] {
+    const target = targetsStore.targets.find(
+        (t) => t.address.toLowerCase() === position.targetAddress.toLowerCase()
+    );
+    const rules = resolveEffectiveTargetRules(configStore.config, target ?? null);
+    const tags: string[] = [];
+    if (rules.takeProfitPercent > 0) tags.push(`TP +${rules.takeProfitPercent}%`);
+    if (rules.stopLossPercent > 0) tags.push(`SL -${rules.stopLossPercent}%`);
+    if (rules.trailingStopPercent > 0) {
+        const stopTrigger =
+            position.peakMarketPrice && position.peakMarketPrice > 0
+                ? ` ($${(position.peakMarketPrice * (1 - rules.trailingStopPercent / 100)).toFixed(3)})`
+                : "";
+        tags.push(`Trail -${rules.trailingStopPercent}%${stopTrigger}`);
+    }
+    if (rules.maxHoldHours > 0) tags.push(`MaxHold ${rules.maxHoldHours}h`);
+    return tags;
+}
 
 export type { OpenPositionSortField };
 
@@ -285,6 +309,15 @@ onMounted(async () => {
                 <span class="text-xs text-slate-500 dark:text-slate-400 font-mono whitespace-nowrap">
                   {{ formatCurrency(position.avgEntryPrice, 3) }} ({{ (position.avgEntryPrice * 100).toFixed(0) }}%)
                 </span>
+                <AppBadge
+                  v-if="position.peakMarketPrice && position.peakMarketPrice > 0"
+                  variant="indigo"
+                  size="xs"
+                  rounded="md"
+                  :title="`Plus haut marché enregistré : $${position.peakMarketPrice.toFixed(3)}`"
+                >
+                  Peak {{ formatCurrency(position.peakMarketPrice, 3) }}
+                </AppBadge>
               </div>
 
               <a
@@ -372,6 +405,22 @@ onMounted(async () => {
                   (+{{ (((position.totalShares - position.totalInvestedUsdc) / (position.totalInvestedUsdc || 1)) * 100).toFixed(0) }}%)
                 </div>
               </div>
+            </div>
+
+            <!-- Protections Auto-Exit (Take Profit / Stop Loss / Trailing / MaxHold) -->
+            <div
+              v-if="getEffectiveExitBadgeSummary(position).length > 0"
+              class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70 dark:border-white/[0.05]"
+            >
+              <AppBadge
+                v-for="exitTag in getEffectiveExitBadgeSummary(position)"
+                :key="exitTag"
+                variant="neutral"
+                size="xs"
+                rounded="md"
+              >
+                {{ exitTag }}
+              </AppBadge>
             </div>
           </div>
         </div>
@@ -491,6 +540,12 @@ onMounted(async () => {
                 </div>
                 <div class="text-[11px] text-slate-500 dark:text-slate-400">
                   {{ formatCurrency(position.avgEntryPrice, 3) }} ({{ (position.avgEntryPrice * 100).toFixed(0) }}%)
+                </div>
+                <div
+                  v-if="position.peakMarketPrice && position.peakMarketPrice > 0"
+                  class="text-[10px] text-indigo-600 dark:text-indigo-400"
+                >
+                  Peak {{ formatCurrency(position.peakMarketPrice, 3) }}
                 </div>
               </td>
 

@@ -72,6 +72,66 @@ function getNotifSummaryBadge(target: TargetTrader): { label: string; variant: B
     return { label: "Notifs OFF", variant: "neutral" };
 }
 
+function isTargetCircuitBreakerOpen(target: TargetTrader): boolean {
+    const now = Date.now();
+    const live = target.circuitBreaker?.live;
+    const dry = target.circuitBreaker?.dryRun;
+    return Boolean(
+        (live?.isOpen && (!live.openUntil || live.openUntil > now)) ||
+            (dry?.isOpen && (!dry.openUntil || dry.openUntil > now))
+    );
+}
+
+function getScoreBadgeVariant(target: TargetTrader): BadgeVariant {
+    const verdict = target.scoring?.verdict;
+    if (verdict === "PASS") return "success";
+    if (verdict === "WARN") return "warning";
+    if (verdict === "FAIL") return "danger";
+    return "neutral";
+}
+
+function formatScoringTooltip(target: TargetTrader): string {
+    const s = target.scoring;
+    if (!s) return "Score non encore calculé";
+    return `Score ${s.score}/100 (${s.verdict}) · WR ${s.winRatePercent.toFixed(1)}% · PF ${s.profitFactor.toFixed(2)} · DD ${s.maxDrawdownPercent.toFixed(1)}% · Régularité ${s.consistencyPercent.toFixed(0)}% · ${s.tradesAnalyzed} trades`;
+}
+
+async function handleEvaluateAllScores(): Promise<void> {
+    if (!permissions.requireAction("recalculer les scores des baleines")) return;
+    try {
+        const updated = await targetsStore.evaluateAllScores();
+        toastsStore.pushToast({
+            tone: "success",
+            title: "Scores recalculés",
+            message: `${updated.length} baleine(s) analysée(s) et mise(s) à jour.`,
+        });
+    } catch (err: unknown) {
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Échec du recalcul des scores",
+            message: err instanceof Error ? err.message : "Erreur inconnue.",
+        });
+    }
+}
+
+async function handleResetCircuitBreaker(target: TargetTrader): Promise<void> {
+    if (!permissions.requireAction(`réarmer le circuit breaker de ${target.alias}`)) return;
+    try {
+        await targetsStore.resetTargetCircuitBreaker(target.id);
+        toastsStore.pushToast({
+            tone: "success",
+            title: "Circuit breaker réarmé",
+            message: `La cible « ${target.alias} » est de nouveau active pour les signaux entrants.`,
+        });
+    } catch (err: unknown) {
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Échec du réarmement",
+            message: err instanceof Error ? err.message : "Erreur inconnue.",
+        });
+    }
+}
+
 function toggleSort(field: string): void {
     targetsStore.toggleSort(field as TargetSortField);
 }
@@ -251,6 +311,26 @@ async function confirmDeleteTarget(): Promise<void> {
 
         <ActionLockWrapper
           :locked="!canOperate"
+          action-label="recalculer les scores des baleines"
+          badge-position="corner"
+        >
+          <button
+            type="button"
+            @click="handleEvaluateAllScores"
+            :disabled="!canOperate || targetsStore.isEvaluatingScores"
+            class="px-3 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 disabled:opacity-50 disabled:cursor-not-allowed text-indigo-700 dark:text-indigo-300 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+          >
+            <AppIcon
+              name="refresh-cw"
+              :size="13"
+              :class="{ 'animate-spin': targetsStore.isEvaluatingScores }"
+            />
+            <span>Recalculer les scores</span>
+          </button>
+        </ActionLockWrapper>
+
+        <ActionLockWrapper
+          :locked="!canOperate"
           action-label="ajouter une baleine"
           badge-position="corner"
         >
@@ -409,6 +489,57 @@ async function confirmDeleteTarget(): Promise<void> {
             >
               {{ (targetsStore.targetsPerformance.get(target.id)?.winRate ?? 0).toFixed(0) }}% W
             </AppBadge>
+            <AppBadge
+              v-if="target.scoring"
+              :variant="getScoreBadgeVariant(target)"
+              size="xs"
+              rounded="md"
+              :title="formatScoringTooltip(target)"
+            >
+              Score {{ target.scoring.score }}/100 · {{ target.scoring.verdict }}
+            </AppBadge>
+            <AppBadge
+              v-if="target.autoScoringExcluded"
+              variant="info"
+              size="xs"
+              rounded="md"
+              icon="shield"
+              title="Exclue de la désactivation automatique par score"
+            >
+              Protégée
+            </AppBadge>
+            <AppBadge
+              v-if="isTargetCircuitBreakerOpen(target)"
+              variant="danger"
+              size="xs"
+              rounded="md"
+              icon="shield-alert"
+            >
+              Circuit ouvert
+            </AppBadge>
+          </div>
+
+          <div
+            v-if="isTargetCircuitBreakerOpen(target)"
+            class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300"
+          >
+            <span class="truncate">
+              Circuit breaker déclenché
+            </span>
+            <ActionLockWrapper
+              :locked="!canOperate"
+              action-label="réarmer le circuit breaker"
+              badge-position="none"
+            >
+              <button
+                type="button"
+                @click="handleResetCircuitBreaker(target)"
+                :disabled="!canOperate || targetsStore.resettingCircuitBreakerId === target.id"
+                class="px-2 py-0.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-semibold text-[10px] cursor-pointer disabled:opacity-50"
+              >
+                {{ targetsStore.resettingCircuitBreakerId === target.id ? "..." : "Réarmer" }}
+              </button>
+            </ActionLockWrapper>
           </div>
 
           <!-- Switch rapide Simulation locale ON/OFF -->
@@ -668,6 +799,23 @@ async function confirmDeleteTarget(): Promise<void> {
                 <AppBadge :variant="getNotifSummaryBadge(target).variant" size="xs" rounded="md">
                   {{ getNotifSummaryBadge(target).label }}
                 </AppBadge>
+                <AppBadge
+                  v-if="target.scoring"
+                  :variant="getScoreBadgeVariant(target)"
+                  size="xs"
+                  rounded="md"
+                  :title="formatScoringTooltip(target)"
+                >
+                  Score {{ target.scoring.score }}/100
+                </AppBadge>
+                <AppBadge
+                  v-if="isTargetCircuitBreakerOpen(target)"
+                  variant="danger"
+                  size="xs"
+                  rounded="md"
+                >
+                  Circuit ouvert
+                </AppBadge>
               </div>
             </td>
 
@@ -717,6 +865,22 @@ async function confirmDeleteTarget(): Promise<void> {
 
             <td class="py-3 px-4 sm:px-6 text-right whitespace-nowrap">
               <div class="inline-flex items-center justify-end gap-1">
+                <ActionLockWrapper
+                  v-if="isTargetCircuitBreakerOpen(target)"
+                  :locked="!canOperate"
+                  action-label="réarmer le circuit breaker"
+                  badge-position="none"
+                >
+                  <button
+                    type="button"
+                    @click="handleResetCircuitBreaker(target)"
+                    :disabled="!canOperate || targetsStore.resettingCircuitBreakerId === target.id"
+                    class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-[10px] font-semibold transition cursor-pointer disabled:opacity-50"
+                    title="Réarmer le circuit breaker"
+                  >
+                    Réarmer
+                  </button>
+                </ActionLockWrapper>
                 <ActionLockWrapper
                   :locked="!canOperate"
                   action-label="modifier cette cible"

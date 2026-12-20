@@ -2,6 +2,7 @@ import type {
     AddTargetRawInput,
     ApiResponse,
     AuthSessionStatus,
+    BotMetricsSnapshot,
     ChangePasswordInput,
     ClosedPositionsTotals,
     ConfirmTwoFactorInput,
@@ -59,7 +60,8 @@ export interface ClosedPositionsRequestParams {
     since?: number;
 }
 
-export interface GlobalMetrics {
+export interface GlobalMetrics
+    extends Partial<Pick<BotMetricsSnapshot, "consecutiveWins" | "consecutiveLosses">> {
     totalTradedVolumeUsdc: number;
     totalCopiedTrades: number;
     totalRejectedTrades: number;
@@ -645,6 +647,24 @@ class HttpClient {
             })
         );
         return res.deleted;
+    }
+
+    async evaluateTargetScores(): Promise<TargetTrader[]> {
+        return await this.request<TargetTrader[]>("/targets/evaluate-scores", {
+            method: "POST",
+        });
+    }
+
+    async evaluateTargetScore(id: string): Promise<TargetTrader> {
+        return await this.request<TargetTrader>(`/targets/${id}/evaluate-score`, {
+            method: "POST",
+        });
+    }
+
+    async resetTargetCircuitBreaker(id: string): Promise<TargetTrader> {
+        return await this.request<TargetTrader>(`/targets/${id}/reset-circuit-breaker`, {
+            method: "POST",
+        });
     }
 
     // --- Positions Ouvertes & Clôturées ---
