@@ -218,7 +218,7 @@ const telemetryItems = computed<TelemetryItem[]>(() => {
           <button
             v-else
             type="button"
-            @click="authStore.openLoginModal()"
+            @click="authStore.openLoginPage()"
             :title="authStore.setupRequired ? 'Configurer le compte administrateur' : 'Se connecter au terminal'"
             class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50"
           >

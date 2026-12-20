@@ -60,10 +60,16 @@ class WebSocketClient {
     private readyWaiters: Set<(connected: boolean) => void> = new Set();
     private lastSubscription: Record<string, unknown> | null = null;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    private unauthorizedHandler: (() => Promise<boolean> | boolean | undefined) | null = null;
+    private consecutiveUnauthorizedCloses = 0;
     private shouldReconnect = true;
     private activated = false;
     private requestCounter = 0;
     public readonly isConnected = ref(false);
+
+    setOnUnauthorized(handler: (() => Promise<boolean> | boolean | undefined) | null): void {
+        this.unauthorizedHandler = handler;
+    }
 
     isOpen(): boolean {
         return Boolean(this.socket && this.socket.readyState === WebSocket.OPEN);
@@ -160,6 +166,12 @@ class WebSocketClient {
                         return;
                     }
                     if (payload?.event) {
+                        if (payload.event === "connected") {
+                            const connData = payload.data as WsConnectedPayload | undefined;
+                            if (connData?.role === "user") {
+                                this.consecutiveUnauthorizedCloses = 0;
+                            }
+                        }
                         this.emit(payload.event, payload.data);
                     }
                 } catch (_err: unknown) {
@@ -167,12 +179,23 @@ class WebSocketClient {
                 }
             };
 
-            socket.onclose = () => {
+            socket.onclose = (event?: { code?: number }) => {
                 if (this.socket !== socket) return;
                 this.isConnected.value = false;
                 this.socket = null;
                 this.resolveReadyWaiters(false);
                 this.rejectAllPending("Connexion WebSocket fermée");
+
+                if (
+                    event?.code === 4001 &&
+                    this.unauthorizedHandler &&
+                    this.shouldReconnect &&
+                    this.consecutiveUnauthorizedCloses < 2
+                ) {
+                    this.consecutiveUnauthorizedCloses++;
+                    void this.handleUnauthorizedClose();
+                    return;
+                }
                 this.scheduleReconnect();
             };
 
@@ -185,6 +208,17 @@ class WebSocketClient {
         } catch (_err: unknown) {
             this.isConnected.value = false;
             this.resolveReadyWaiters(false);
+            this.scheduleReconnect();
+        }
+    }
+
+    private async handleUnauthorizedClose(): Promise<void> {
+        try {
+            await this.unauthorizedHandler?.();
+        } catch (_err: unknown) {
+            // Erreur réseau transitoire lors du rafraîchissement : conserver l'état et réessayer
+        }
+        if (this.shouldReconnect && !this.socket) {
             this.scheduleReconnect();
         }
     }

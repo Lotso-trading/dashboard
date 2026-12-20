@@ -4,11 +4,13 @@ import {
     type PositionFilterStatus,
     useLast24hSummaryStore,
 } from "../stores/use-last-24h-summary.store.ts";
+import { useTargetsStore } from "../stores/use-targets.store.ts";
 import { getClosedPositionOutcome } from "../utils/closed-outcome.ts";
 import {
     formatCurrency,
     formatSignedCurrency,
     formatTimestampDateTime,
+    truncateAddress,
 } from "../utils/formatters.ts";
 import { resolveMarketChoice } from "../utils/market-choice.ts";
 import { getPolymarketUrl } from "../utils/polymarket-url.ts";
@@ -32,6 +34,14 @@ const props = withDefaults(
 const emit = defineEmits<(e: "navigate", tab: "CLOSED_JOURNAL") => void>();
 
 const store = useLast24hSummaryStore();
+const targetsStore = useTargetsStore();
+
+function getWhaleName(address?: string): string {
+    if (!address) return "—";
+    const normalized = address.toLowerCase();
+    const target = targetsStore.targets.find((t) => t.address.toLowerCase() === normalized);
+    return target ? target.alias : truncateAddress(address);
+}
 
 const windowMeta = computed(() => TIME_WINDOW_META[store.timeWindow]);
 const windowOptions = computed(() => buildTimeWindowOptions({ allTimeIcon: "globe" }));
@@ -138,6 +148,7 @@ const itemRows = computed(() =>
             class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider text-[11px]"
           >
             <th class="py-3 px-4 sm:px-6">Marché Résolu</th>
+            <th class="py-3 px-4 whitespace-nowrap">Baleine</th>
             <th class="py-3 px-4 whitespace-nowrap">Option choisie</th>
             <th class="py-3 px-4 whitespace-nowrap">Parts</th>
             <th class="py-3 px-4 whitespace-nowrap">Mise</th>
@@ -172,6 +183,15 @@ const itemRows = computed(() =>
               </span>
               <span class="text-[11px] text-slate-400 font-sans block mt-0.5 whitespace-nowrap">
                 Clôturé le {{ formatTimestampDateTime(pos.closedAt || pos.updatedAt) }}
+              </span>
+            </td>
+
+            <td class="py-3 px-4 whitespace-nowrap">
+              <span
+                class="font-mono font-semibold text-blue-600 dark:text-blue-400 text-[11px]"
+                :title="pos.targetAddress || undefined"
+              >
+                {{ getWhaleName(pos.targetAddress) }}
               </span>
             </td>
 

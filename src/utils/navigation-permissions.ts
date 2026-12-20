@@ -211,6 +211,34 @@ export function getTabHash(tab: DashboardTab): string {
     return TAB_HASH_MAP[tab] ?? "#synthesis";
 }
 
+export const LOGIN_HASH = "#login";
+
+export function isLoginLocation(hash: string, pathname = "/"): boolean {
+    const normalizedHash = hash.trim().toLowerCase();
+    const normalizedPath = pathname.trim().toLowerCase().replace(/\/+$/, "") || "/";
+    return normalizedHash === LOGIN_HASH || normalizedPath === "/login";
+}
+
+export function isProtectedHash(hash: string): boolean {
+    const normalized = hash.trim().toLowerCase();
+    if (!normalized || normalized === LOGIN_HASH) return false;
+    const tab = parseHashToTab(normalized);
+    const def = DASHBOARD_TAB_DEFINITIONS.find((item) => item.id === tab);
+    return Boolean(def && def.access !== "PUBLIC");
+}
+
+export function sanitizeReturnToHash(returnTo?: string | null): string {
+    const trimmed = returnTo?.trim() ?? "";
+    if (!trimmed?.startsWith("#")) return "#synthesis";
+    if (trimmed.toLowerCase() === LOGIN_HASH) return "#synthesis";
+    return trimmed;
+}
+
+export function resolveCancelLoginHash(returnTo?: string | null): string {
+    const sanitized = sanitizeReturnToHash(returnTo);
+    return isProtectedHash(sanitized) ? "#synthesis" : sanitized;
+}
+
 export function resolveTabNavigation(
     requestedTab: DashboardTab,
     auth: NavigationAuthContext

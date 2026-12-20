@@ -20,7 +20,6 @@ import RiskSettingsPanel from "../components/RiskSettingsPanel.vue";
 import TargetsFollowTable from "../components/TargetsFollowTable.vue";
 import AppBadge from "../components/ui/AppBadge.vue";
 import AppIcon, { type IconName } from "../components/ui/AppIcon.vue";
-import MarketChoiceBadge from "../components/ui/MarketChoiceBadge.vue";
 import { usePermissions } from "../composables/use-permissions.ts";
 import { useWebNotifications } from "../composables/use-web-notifications.ts";
 import { useAuthStore } from "../stores/use-auth.store.ts";
@@ -35,13 +34,12 @@ import { useSystemStore } from "../stores/use-system.store.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
 import { useToastsStore } from "../stores/use-toasts.store.ts";
 import { useTradesStore } from "../stores/use-trades.store.ts";
-import { formatCurrency } from "../utils/formatters.ts";
-import { resolveMarketChoice } from "../utils/market-choice.ts";
 import {
     canAccessTab,
     type DashboardTab,
     getTabHash,
     getVisibleTabDefinitions,
+    isLoginLocation,
     type NavigationAuthContext,
     parseHashToTab,
     resolveTabNavigation,
@@ -93,14 +91,18 @@ function updateHash(tab: DashboardTab): void {
     }
 }
 
-function handleRedirectFeedback(reason: "unauthenticated" | "forbidden" | null): void {
+function handleRedirectFeedback(
+    reason: "unauthenticated" | "forbidden" | null,
+    attemptedTab?: DashboardTab
+): void {
     if (reason === "unauthenticated") {
         toastsStore.pushToast({
             tone: "info",
             title: "Connexion requise",
             message: "Connectez-vous pour accéder à cette section protégée.",
         });
-        authStore.openLoginModal();
+        const returnTo = attemptedTab ? getTabHash(attemptedTab) : undefined;
+        authStore.openLoginPage(returnTo, { notice: "protected" });
     } else if (reason === "forbidden") {
         toastsStore.pushToast({
             tone: "warning",
@@ -112,10 +114,14 @@ function handleRedirectFeedback(reason: "unauthenticated" | "forbidden" | null):
 
 function setTab(tab: DashboardTab): void {
     const resolved = resolveTabNavigation(tab, navAuthContext.value);
+    if (resolved.redirected && resolved.reason === "unauthenticated") {
+        handleRedirectFeedback(resolved.reason, tab);
+        return;
+    }
     currentTab.value = resolved.tab;
     updateHash(resolved.tab);
     if (resolved.redirected) {
-        handleRedirectFeedback(resolved.reason);
+        handleRedirectFeedback(resolved.reason, tab);
     }
     ensureOverviewDashboardLoaded();
     scrollActiveTabIntoView();
@@ -123,6 +129,9 @@ function setTab(tab: DashboardTab): void {
 
 function syncTabFromHash(shouldLazyFetch = true): void {
     if (typeof window === "undefined") return;
+    if (isLoginLocation(window.location.hash, window.location.pathname)) {
+        return;
+    }
     const requested = parseHashToTab(window.location.hash);
 
     if (authStore.isCheckingSession && !canAccessTab(requested, navAuthContext.value)) {
@@ -130,10 +139,14 @@ function syncTabFromHash(shouldLazyFetch = true): void {
     }
 
     const resolved = resolveTabNavigation(requested, navAuthContext.value);
+    if (resolved.redirected && resolved.reason === "unauthenticated") {
+        handleRedirectFeedback(resolved.reason, requested);
+        return;
+    }
     currentTab.value = resolved.tab;
     if (resolved.redirected) {
         updateHash(resolved.tab);
-        handleRedirectFeedback(resolved.reason);
+        handleRedirectFeedback(resolved.reason, requested);
     }
     if (shouldLazyFetch) {
         ensureOverviewDashboardLoaded();
@@ -177,13 +190,6 @@ const totalClosedCount = computed(() => {
     );
 });
 
-const priorityPositionRows = computed(() =>
-    positionsStore.openPositionsSortedByExpiry.slice(0, 4).map((position) => ({
-        position,
-        choice: resolveMarketChoice(position),
-    }))
-);
-
 const tabs = computed<
     Array<{
         id: DashboardTab;
@@ -209,12 +215,12 @@ const tabs = computed<
 );
 
 function ensureOverviewDashboardLoaded(): void {
-    if (
-        currentTab.value === "OVERVIEW" &&
-        !metricsStore.performanceDashboard &&
-        !metricsStore.isDashboardLoading
-    ) {
+    if (currentTab.value !== "OVERVIEW") return;
+    if (!metricsStore.performanceDashboard && !metricsStore.isDashboardLoading) {
         void metricsStore.fetchPerformanceDashboard();
+    }
+    if (!metricsStore.officialWhalePnl && !metricsStore.isOfficialWhalePnlLoading) {
+        void metricsStore.fetchOfficialWhalePnl();
     }
 }
 
@@ -234,9 +240,16 @@ watch(
 watch(
     [() => authStore.isCheckingSession, () => authStore.isAuthenticated, () => authStore.userRole],
     ([checking]) => {
-        if (checking) return;
+        if (checking || authStore.loginPageOpen) return;
         if (!canAccessTab(currentTab.value, navAuthContext.value)) {
+            const attempted = currentTab.value;
             currentTab.value = "OVERVIEW";
+            if (!authStore.isAuthenticated) {
+                authStore.openLoginPage(getTabHash(attempted), {
+                    notice: authStore.error?.includes("expiré") ? "expired" : "protected",
+                });
+                return;
+            }
             updateHash("OVERVIEW");
             ensureOverviewDashboardLoaded();
             return;
@@ -355,6 +368,11 @@ onMounted(async () => {
         wsClient.on("performance-dashboard:updated", (data) => {
             metricsStore.handlePerformanceDashboardUpdated(data as PerformanceDashboardResponse);
         }),
+        wsClient.on("whale-snapshots:updated", () => {
+            if (currentTab.value === "OVERVIEW") {
+                void metricsStore.fetchOfficialWhalePnl(true);
+            }
+        }),
         wsClient.on("simulation:reset", () => {
             positionsStore.clearOpenPositions();
             metricsStore.performanceDashboard = null;
@@ -397,6 +415,7 @@ onMounted(async () => {
             }
             if (currentTab.value === "OVERVIEW") {
                 resyncTasks.push(metricsStore.fetchPerformanceDashboard(true));
+                resyncTasks.push(metricsStore.fetchOfficialWhalePnl(true));
             }
             void Promise.all(resyncTasks);
         })
@@ -429,6 +448,7 @@ onMounted(async () => {
     }
     if (currentTab.value === "OVERVIEW") {
         initialFetches.push(metricsStore.fetchPerformanceDashboard());
+        initialFetches.push(metricsStore.fetchOfficialWhalePnl());
     }
 
     await Promise.all(initialFetches);
@@ -500,111 +520,6 @@ onBeforeUnmount(() => {
     <div v-else-if="currentTab === 'OVERVIEW'" class="space-y-4 sm:space-y-6">
       <MetricsGrid />
       <PerformanceCockpit />
-
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 items-start">
-        <!-- Aperçu Positions Actives -->
-        <div
-          class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xs space-y-4 transition-colors"
-        >
-          <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3 sm:pb-4 gap-3">
-            <div>
-              <div class="flex items-center gap-2">
-                <AppIcon name="layers" :size="16" class="text-rose-500" />
-                <h3 class="text-base font-bold text-slate-900 dark:text-white">
-                  Positions Prioritaires
-                </h3>
-                <AppBadge variant="brand" size="xs">
-                  {{ positionsStore.positions.length }}
-                </AppBadge>
-              </div>
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Prochaines échéances Polymarket (rachat garanti 1,00 $/part)
-              </p>
-            </div>
-
-            <button
-              type="button"
-              @click="setTab('POSITIONS')"
-              class="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              <span>Voir tout</span>
-              <AppIcon name="arrow-right" :size="13" />
-            </button>
-          </div>
-
-          <div class="space-y-3">
-            <div
-              v-for="{ position, choice } in priorityPositionRows"
-              :key="position.id"
-              class="bg-slate-50/80 dark:bg-white/[0.02] border border-slate-200/80 dark:border-white/[0.06] rounded-xl p-3.5 space-y-2 transition"
-            >
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0">
-                  <MarketChoiceBadge
-                    :item="position"
-                    size="xs"
-                    rounded="md"
-                    max-width-class="max-w-[155px]"
-                  />
-                  <span class="text-[11px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                    {{ formatCurrency(position.avgEntryPrice) }}
-                  </span>
-                </div>
-
-                <AppBadge variant="success" size="xs" rounded="md">
-                  Payout {{ formatCurrency(position.totalShares) }}
-                </AppBadge>
-              </div>
-
-              <div class="space-y-0.5">
-                <div class="text-xs font-semibold text-slate-800 dark:text-slate-200 line-clamp-2">
-                  {{ choice.displayTitle }}
-                </div>
-                <div
-                  v-if="choice.subtitle"
-                  class="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1"
-                  :title="choice.subtitle"
-                >
-                  {{ choice.subtitle }}
-                </div>
-              </div>
-
-              <div
-                class="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono pt-1.5 border-t border-slate-100 dark:border-white/[0.04]"
-              >
-                <span>Mise : {{ formatCurrency(position.totalInvestedUsdc) }}</span>
-                <span class="text-emerald-600 dark:text-emerald-400 font-semibold">
-                  Gain net : +{{ formatCurrency(Math.max(0, position.totalShares - position.totalInvestedUsdc)) }}
-                </span>
-              </div>
-            </div>
-
-            <div
-              v-if="positionsStore.positions.length === 0"
-              class="text-center py-10 text-slate-400 border border-dashed border-slate-200 dark:border-white/[0.1] rounded-xl text-xs"
-            >
-              Aucune position ouverte
-            </div>
-          </div>
-
-          <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span class="text-slate-500 dark:text-slate-400 font-mono">
-              Total engagé : {{ formatCurrency(positionsStore.totalInvestedUsdc) }}
-            </span>
-            <button
-              type="button"
-              @click="setTab('POSITIONS')"
-              class="px-3 py-1.5 rounded-xl bg-blue-600/10 hover:bg-blue-600/20 text-blue-600 dark:text-blue-400 border border-blue-500/30 font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
-            >
-              <span>Gérer ({{ positionsStore.positions.length }})</span>
-              <AppIcon name="arrow-right" :size="13" />
-            </button>
-          </div>
-        </div>
-
-        <!-- Flux d'Activité Compact -->
-        <LiveActivityFeed :compact="true" />
-      </div>
     </div>
 
     <!-- Vue Radars & Cibles -->

@@ -168,7 +168,7 @@ async function handleChangePassword(): Promise<void> {
                 "Toutes vos sessions actives (y compris celle-ci) ont été révoquées par sécurité. Veuillez vous reconnecter.",
         });
         await authStore.logout();
-        authStore.openLoginModal();
+        authStore.openLoginPage("#synthesis");
     } catch (err: unknown) {
         passwordError.value =
             err instanceof Error ? err.message : "Échec de la modification du mot de passe.";

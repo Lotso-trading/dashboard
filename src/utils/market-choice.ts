@@ -1,11 +1,5 @@
 export type ChoiceBadgeVariant =
-    | "success"
-    | "danger"
-    | "warning"
-    | "info"
-    | "neutral"
-    | "brand"
-    | "indigo";
+    "success" | "danger" | "warning" | "info" | "neutral" | "brand" | "indigo";
 
 export interface MarketChoiceInput {
     marketQuestion?: string | null;

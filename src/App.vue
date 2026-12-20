@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { onMounted, watch } from "vue";
-import AuthLoginModal from "./components/AuthLoginModal.vue";
+import { onBeforeUnmount, onMounted, watch } from "vue";
 import FooterStatus from "./components/FooterStatus.vue";
 import HeaderNavbar from "./components/HeaderNavbar.vue";
 import AppContainer from "./components/ui/AppContainer.vue";
@@ -9,11 +8,16 @@ import AppToastContainer from "./components/ui/AppToastContainer.vue";
 import { useAuthStore } from "./stores/use-auth.store.ts";
 import { useThemeStore } from "./stores/use-theme.store.ts";
 import { useToastsStore } from "./stores/use-toasts.store.ts";
+import AuthLoginView from "./views/AuthLoginView.vue";
 import DashboardView from "./views/DashboardView.vue";
 
 useThemeStore();
 const authStore = useAuthStore();
 const toastsStore = useToastsStore();
+
+function onHashChange(): void {
+    authStore.syncLoginRouteFromLocation();
+}
 
 watch(
     () => authStore.error,
@@ -21,7 +25,7 @@ watch(
         if (
             nextErr &&
             !authStore.isAuthenticated &&
-            !authStore.loginModalOpen &&
+            !authStore.loginPageOpen &&
             nextErr.includes("expiré")
         ) {
             toastsStore.pushToast({
@@ -34,16 +38,34 @@ watch(
 );
 
 onMounted(() => {
+    authStore.syncLoginRouteFromLocation();
+    if (typeof window !== "undefined") {
+        window.addEventListener("hashchange", onHashChange);
+    }
+
     void authStore.checkSession().then((authenticated) => {
-        if (!authenticated && authStore.setupRequired) {
-            authStore.openLoginModal();
+        if (authenticated && authStore.loginPageOpen) {
+            authStore.closeLoginPage(true);
+        } else if (!authenticated && authStore.setupRequired) {
+            authStore.openLoginPage();
         }
     });
+});
+
+onBeforeUnmount(() => {
+    if (typeof window !== "undefined") {
+        window.removeEventListener("hashchange", onHashChange);
+    }
 });
 </script>
 
 <template>
-  <div class="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-[#07090e] dark:text-slate-100 transition-colors duration-200">
+  <AuthLoginView v-if="authStore.loginPageOpen" />
+
+  <div
+    v-else
+    class="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-[#07090e] dark:text-slate-100 transition-colors duration-200"
+  >
     <HeaderNavbar />
 
     <AppContainer as="main" :padded-y="true" class="flex-1 space-y-4">
@@ -61,7 +83,7 @@ onMounted(() => {
         </div>
         <button
           type="button"
-          @click="authStore.openLoginModal()"
+          @click="authStore.openLoginPage()"
           class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
         >
           <AppIcon name="key" :size="13" />
@@ -83,7 +105,7 @@ onMounted(() => {
         </div>
         <button
           type="button"
-          @click="authStore.openLoginModal()"
+          @click="authStore.openLoginPage()"
           class="px-3 py-1 rounded-lg bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 font-semibold text-xs inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40"
         >
           <AppIcon name="log-in" :size="13" />
@@ -95,7 +117,7 @@ onMounted(() => {
     </AppContainer>
 
     <FooterStatus />
-    <AppToastContainer />
-    <AuthLoginModal v-if="authStore.loginModalOpen" />
   </div>
+
+  <AppToastContainer />
 </template>

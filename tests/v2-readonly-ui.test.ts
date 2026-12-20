@@ -15,8 +15,12 @@ import {
     canAccessTab,
     getTabHash,
     getVisibleTabs,
+    isLoginLocation,
+    isProtectedHash,
     parseHashToTab,
+    resolveCancelLoginHash,
     resolveTabNavigation,
+    sanitizeReturnToHash,
 } from "../src/utils/navigation-permissions.ts";
 import { matchesDashboardExecutionMode } from "../src/utils/ws-event-mode.ts";
 
@@ -169,6 +173,20 @@ Deno.test("navigation-permissions - parseHashToTab et redirection sécurisée ve
         redirected: false,
         reason: null,
     });
+
+    // Routes #login / /login et assainissement returnTo
+    assertEquals(isLoginLocation("#login", "/"), true);
+    assertEquals(isLoginLocation("", "/login"), true);
+    assertEquals(isLoginLocation("#synthesis", "/"), false);
+    assertEquals(isProtectedHash("#account"), true);
+    assertEquals(isProtectedHash("#users"), true);
+    assertEquals(isProtectedHash("#targets"), false);
+    assertEquals(isProtectedHash("#login"), false);
+    assertEquals(sanitizeReturnToHash("#logs"), "#logs");
+    assertEquals(sanitizeReturnToHash("#login"), "#synthesis");
+    assertEquals(sanitizeReturnToHash(""), "#synthesis");
+    assertEquals(resolveCancelLoginHash("#users"), "#synthesis");
+    assertEquals(resolveCancelLoginHash("#targets"), "#targets");
 });
 
 Deno.test("auth-forms - règles de mot de passe fort, Setup Wizard, Login et 2FA", () => {
@@ -261,16 +279,16 @@ Deno.test("Lecture seule publique & verrouillage - store permissions + toasts + 
     const permissions = usePermissions();
 
     try {
-        // Un invité déclenche requireAction -> ouvre AuthLoginModal + toast info
+        // Un invité déclenche requireAction -> ouvre AuthLoginView + toast info
         assertEquals(authStore.isAuthenticated, false);
-        assertEquals(authStore.loginModalOpen, false);
+        assertEquals(authStore.loginPageOpen, false);
         assertEquals(permissions.requireAction("modifier une cible"), false);
-        assertEquals(authStore.loginModalOpen, true);
+        assertEquals(authStore.loginPageOpen, true);
         assertEquals(toastsStore.toasts.length, 1);
         assertEquals(toastsStore.toasts[0]?.tone, "info");
 
-        // Un VIEWER connecté déclenche requireAction -> toast warning, pas d'ouverture de modal login
-        authStore.closeLoginModal();
+        // Un VIEWER connecté déclenche requireAction -> toast warning, pas d'ouverture de page login
+        authStore.closeLoginPage(false);
         toastsStore.clearToasts();
         authStore.isAuthenticated = true;
         authStore.setUserProfile({
@@ -298,7 +316,7 @@ Deno.test("Lecture seule publique & verrouillage - store permissions + toasts + 
             updatedAt: 1_700_000_000_000,
         });
         assertEquals(permissions.requireAction("supprimer une cible"), false);
-        assertEquals(authStore.loginModalOpen, false);
+        assertEquals(authStore.loginPageOpen, false);
         assertEquals(toastsStore.toasts[0]?.tone, "warning");
 
         // Un OPERATOR connecté peut agir mais est bloqué sur requireAdmin (ex: toggle dryRun)
@@ -331,7 +349,7 @@ Deno.test("Lecture seule publique & verrouillage - store permissions + toasts + 
         assertEquals(permissions.canAdmin.value, false);
         assertEquals(permissions.requireAction("modifier une cible"), true);
         assertEquals(permissions.requireAdmin("basculer en Mode Live"), false);
-        assertEquals(authStore.loginModalOpen, false);
+        assertEquals(authStore.loginPageOpen, false);
         assertEquals(toastsStore.toasts.length, 1);
         assertEquals(toastsStore.toasts[0]?.tone, "warning");
     } finally {
@@ -342,7 +360,8 @@ Deno.test("Lecture seule publique & verrouillage - store permissions + toasts + 
 Deno.test("UI Foundation & Audit - zéro confirm()/alert() natifs, zéro AuthLoginGate, zéro .env dans RiskSettingsPanel", async () => {
     const srcFiles = await listSrcFiles();
     assertEquals(srcFiles.includes("src/components/AuthLoginGate.vue"), false);
-    assertEquals(srcFiles.includes("src/components/AuthLoginModal.vue"), true);
+    assertEquals(srcFiles.includes("src/components/AuthLoginModal.vue"), false);
+    assertEquals(srcFiles.includes("src/views/AuthLoginView.vue"), true);
     assertEquals(srcFiles.includes("src/components/ui/AppToastContainer.vue"), true);
     assertEquals(srcFiles.includes("src/components/ui/AppConfirmModal.vue"), true);
     assertEquals(srcFiles.includes("src/components/ui/ActionLockWrapper.vue"), true);
@@ -377,10 +396,10 @@ Deno.test("UI Foundation & Audit - zéro confirm()/alert() natifs, zéro AuthLog
         readDashboardFile("src/components/FinancialSynthesisView.vue"),
     ]);
 
-    // App.vue : shell toujours monté + toast + AuthLoginModal + bannière consultation
+    // App.vue : shell toujours monté + toast + AuthLoginView + bannière consultation
     assertMatch(appVue, /<DashboardView\b/);
     assertMatch(appVue, /<AppToastContainer\b/);
-    assertMatch(appVue, /<AuthLoginModal\b/);
+    assertMatch(appVue, /<AuthLoginView\b/);
     assertNotMatch(appVue, /v-else-if="!authStore\.isAuthenticated"/);
     assertMatch(appVue, /Se connecter/);
 
@@ -409,7 +428,7 @@ Deno.test("UI Foundation & Audit - zéro confirm()/alert() natifs, zéro AuthLog
     }
 
     // HeaderNavbar : bouton Se connecter pour invité
-    assertMatch(headerVue, /openLoginModal/);
+    assertMatch(headerVue, /openLoginPage/);
     assertMatch(headerVue, /Se connecter/);
 
     // Verrouillage RBAC et AppConfirmModal sur toutes les vues de mutation
@@ -439,11 +458,11 @@ Deno.test("UI Foundation & Audit - zéro confirm()/alert() natifs, zéro AuthLog
     assertMatch(synthesisVue, /canOperate/);
 });
 
-Deno.test("Final Fix Wave - A11y AppModal/AppConfirmModal, guard fermeture AuthLoginModal, nettoyage AppIcon et isolation WS DashboardView", async () => {
-    const [appModalVue, appConfirmVue, authModalVue, appIconVue, dashboardVue] = await Promise.all([
+Deno.test("Final Fix Wave - A11y AppModal/AppConfirmModal, guard fermeture AuthLoginView pleine page, nettoyage AppIcon et isolation WS DashboardView", async () => {
+    const [appModalVue, appConfirmVue, authLoginVue, appIconVue, dashboardVue] = await Promise.all([
         readDashboardFile("src/components/ui/AppModal.vue"),
         readDashboardFile("src/components/ui/AppConfirmModal.vue"),
-        readDashboardFile("src/components/AuthLoginModal.vue"),
+        readDashboardFile("src/views/AuthLoginView.vue"),
         readDashboardFile("src/components/ui/AppIcon.vue"),
         readDashboardFile("src/views/DashboardView.vue"),
     ]);
@@ -459,9 +478,12 @@ Deno.test("Final Fix Wave - A11y AppModal/AppConfirmModal, guard fermeture AuthL
     assertMatch(appConfirmVue, /role="alertdialog"/);
     assertEquals(appConfirmVue.match(/role="alertdialog"/g)?.length ?? 0, 1);
 
-    // AuthLoginModal : empêche la fermeture pendant un login/setup en cours
+    // AuthLoginView : page dédiée sans overlay modal et guard pendant un login/setup en cours
+    assertNotMatch(authLoginVue, /fixed\s+inset-0/);
+    assertNotMatch(authLoginVue, /role="dialog"/);
+    assertNotMatch(authLoginVue, /AppModal/);
     assertMatch(
-        authModalVue,
+        authLoginVue,
         /function handleClose\(\): void \{\s*if \(authStore\.isLoggingIn\) return;/
     );
 

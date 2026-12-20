@@ -3,13 +3,7 @@ import { computed } from "vue";
 import AppIcon, { type IconName } from "./AppIcon.vue";
 
 export type BadgeVariant =
-    | "success"
-    | "danger"
-    | "warning"
-    | "info"
-    | "neutral"
-    | "brand"
-    | "indigo";
+    "success" | "danger" | "warning" | "info" | "neutral" | "brand" | "indigo";
 
 const props = withDefaults(
     defineProps<{

@@ -5,6 +5,7 @@ import {
     buildSvgLinePath,
     buildTimeAxisTicks,
     computeNumericRange,
+    computeTightNumericRange,
     createChartGeometry,
     formatCompactAxisPercent,
     formatCompactAxisUsd,
@@ -66,7 +67,17 @@ Deno.test("svg-chart - construction de tracé SVG et graduations temporelles", (
 
     assertEquals(formatCompactAxisUsd(0), "$0");
     assertEquals(formatCompactAxisUsd(1500), "+$1.5k");
+    assertEquals(formatCompactAxisUsd(1500, false), "$1.5k");
+    assertEquals(formatCompactAxisUsd(150, false), "$150");
     assertEquals(formatCompactAxisUsd(-2_500_000), "-$2.5M");
     assertMatch(formatCompactAxisPercent(12), /^\+12%$/);
     assertEquals(formatCompactAxisPercent(-8), "-8%");
+
+    const tight = computeTightNumericRange([150, 185], 10, true);
+    assertEquals(tight.min > 0, true);
+    assertEquals(tight.min < 150, true);
+    assertEquals(tight.max > 185, true);
+    const flat = computeTightNumericRange([100], 10, true);
+    assertEquals(flat.min, 90);
+    assertEquals(flat.max, 110);
 });

@@ -9,7 +9,7 @@ async function readDashboardFile(relativePath: string): Promise<string> {
 Deno.test("index.html - configure maxWidth 8xl et préserve position: sticky", async () => {
     const html = await readDashboardFile("index.html");
 
-    assertMatch(html, /maxWidth\s*:\s*\{\s*['"]8xl['"]\s*:\s*['"]90rem['"]/);
+    assertMatch(html, /maxWidth\s*:\s*\{\s*['"]8xl['"]\s*:\s*['"]120rem['"]/);
     assertMatch(html, /overflow-x:\s*clip;/);
     assertNotMatch(html, /overflow-x:\s*hidden/);
     assertNotMatch(html, /overflow-x-hidden/);
@@ -68,4 +68,8 @@ Deno.test("DashboardView & grilles - responsive mobile, tablette et grand écran
     // Exploite les grands écrans jusqu'à 4 colonnes
     assertMatch(positions, /xl:grid-cols-3 2xl:grid-cols-4/);
     assertMatch(targets, /lg:grid-cols-3 2xl:grid-cols-4/);
+
+    // Le Cockpit reste épuré (sans Positions Prioritaires ni LiveActivityFeed compact)
+    assertNotMatch(dashboard, /Positions Prioritaires/);
+    assertNotMatch(dashboard, /LiveActivityFeed\s+:compact="true"/);
 });

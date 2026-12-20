@@ -26,7 +26,7 @@ export function usePermissions() {
                     ? `Connectez-vous pour ${actionLabel}.`
                     : "Connectez-vous pour effectuer cette action.",
             });
-            authStore.openLoginModal();
+            authStore.openLoginPage();
             return false;
         }
 
@@ -53,7 +53,7 @@ export function usePermissions() {
                     ? `Connectez-vous en tant qu'administrateur pour ${actionLabel}.`
                     : "Connectez-vous en tant qu'administrateur pour effectuer cette action.",
             });
-            authStore.openLoginModal();
+            authStore.openLoginPage();
             return false;
         }
 

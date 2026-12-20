@@ -12,6 +12,7 @@ import type {
     OpenPosition,
     PerformanceDashboardQuery,
     PerformanceDashboardResponse,
+    PerformanceWindow,
     PeriodSummaryQueryParsed,
     PeriodSummaryResponse,
     PublicSystemConfigView,
@@ -124,6 +125,61 @@ export interface PerformancePoint {
     whaleCumulativeUsdc: number;
 }
 
+export interface OfficialWhalePnlPoint {
+    readonly timestamp: number;
+    readonly totalPnlUsdc: number;
+    readonly realizedPnlUsdc: number;
+    readonly unrealizedPnlUsdc: number;
+    readonly volumeUsdc: number;
+    readonly roiPercent: number;
+    readonly positionsValueUsdc: number;
+}
+
+export interface OfficialWhaleSummaryRow {
+    readonly targetAddress: string;
+    readonly targetAlias: string;
+    readonly walletAddress: string;
+    readonly lastTimestamp: number;
+    readonly totalPnlUsdc: number;
+    readonly realizedPnlUsdc: number;
+    readonly unrealizedPnlUsdc: number | null;
+    readonly periodDeltaPnlUsdc: number;
+    readonly volumeUsdc: number;
+    readonly tradeCount: number;
+    readonly roiPercent: number;
+    readonly positionsValueUsdc: number | null;
+    readonly biggestWinUsdc: number | null;
+}
+
+export interface OfficialWhalePnlResponse {
+    readonly period: PerformanceWindow;
+    readonly targetAddress: string;
+    readonly timeRange: {
+        readonly min: number;
+        readonly max: number;
+    };
+    readonly totalWhalesWithData: number;
+    readonly lastSyncedAt: number | null;
+    readonly series: readonly OfficialWhalePnlPoint[];
+    readonly whales: readonly OfficialWhaleSummaryRow[];
+}
+
+export class ApiError extends Error {
+    readonly status: number;
+    readonly code?: string;
+
+    constructor(status: number, message: string, code?: string) {
+        super(message);
+        this.name = "ApiError";
+        this.status = status;
+        this.code = code;
+    }
+}
+
+export function isDefinitiveAuthError(err: unknown): boolean {
+    return err instanceof ApiError && (err.status === 401 || err.status === 403);
+}
+
 export interface AuthLoginSuccessResult {
     authenticated: true;
     requiresTwoFactor: false;
@@ -133,7 +189,16 @@ export interface AuthLoginSuccessResult {
     tokenType: "Bearer";
     accessToken: string;
     expiresAt: number;
+    refreshExpiresAt?: string | number | null;
     user: UserProfile;
+    twoFactorSetupRequired?: boolean;
+}
+
+export interface AuthRefreshResult {
+    authenticated: true;
+    user: UserProfile;
+    expiresAt: number | string;
+    refreshExpiresAt?: string | number | null;
     twoFactorSetupRequired?: boolean;
 }
 
@@ -152,6 +217,7 @@ const NON_SESSION_401_PATHS = new Set([
     "/auth/setup",
     "/auth/setup/status",
     "/auth/session",
+    "/auth/refresh",
     "/auth/logout",
 ]);
 
@@ -177,6 +243,8 @@ class HttpClient {
     private baseUrl = "/api";
     private bearerToken: string | null = null;
     private unauthorizedHandler: (() => void) | null = null;
+    private refreshHandler: (() => Promise<boolean>) | null = null;
+    private inFlightRefresh: Promise<boolean> | null = null;
 
     setBearerToken(token: string | null): void {
         this.bearerToken = token?.trim() || null;
@@ -186,12 +254,44 @@ class HttpClient {
         this.unauthorizedHandler = handler;
     }
 
-    private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+    setRefreshHandler(handler: (() => Promise<boolean>) | null): void {
+        this.refreshHandler = handler;
+    }
+
+    registerRefreshHandler(handler: (() => Promise<boolean>) | null): void {
+        this.setRefreshHandler(handler);
+    }
+
+    private async attemptRefresh(): Promise<boolean> {
+        if (!this.refreshHandler) return false;
+        if (!this.inFlightRefresh) {
+            const handler = this.refreshHandler;
+            let currentPromise: Promise<boolean> | null = null;
+            currentPromise = (async () => {
+                try {
+                    return await handler();
+                } finally {
+                    if (this.inFlightRefresh === currentPromise) {
+                        this.inFlightRefresh = null;
+                    }
+                }
+            })();
+            this.inFlightRefresh = currentPromise;
+        }
+        return await this.inFlightRefresh;
+    }
+
+    private async request<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
         const url = `${this.baseUrl}${path}`;
+        const callerHeaders = (options.headers as Record<string, string> | undefined) || {};
+        const hasExplicitContentType = Object.keys(callerHeaders).some(
+            (key) => key.toLowerCase() === "content-type"
+        );
+        const hasBody = options.body !== undefined && options.body !== null && options.body !== "";
         const headers: Record<string, string> = {
-            "Content-Type": "application/json",
+            ...(hasBody && !hasExplicitContentType ? { "Content-Type": "application/json" } : {}),
             ...(this.bearerToken ? { Authorization: `Bearer ${this.bearerToken}` } : {}),
-            ...((options.headers as Record<string, string> | undefined) || {}),
+            ...callerHeaders,
         };
 
         const res = await fetch(url, {
@@ -209,14 +309,27 @@ class HttpClient {
 
         const rawErrorMessage =
             json && !json.success && json.error?.message ? json.error.message : "";
+        const rawErrorCode = json && !json.success ? json.error?.code : undefined;
 
         if (res.status === 401 && shouldNotifySessionExpired(path, rawErrorMessage)) {
+            if (!retried && this.refreshHandler) {
+                const refreshed = await this.attemptRefresh();
+                if (refreshed) {
+                    return await this.request<T>(path, options, true);
+                }
+                this.unauthorizedHandler?.();
+                throw new ApiError(
+                    res.status,
+                    rawErrorMessage || `Erreur HTTP ${res.status}`,
+                    rawErrorCode
+                );
+            }
             this.unauthorizedHandler?.();
         }
 
         if (!res.ok || !json?.success) {
             const errorMessage = rawErrorMessage || `Erreur HTTP ${res.status}`;
-            throw new Error(errorMessage);
+            throw new ApiError(res.status, errorMessage, rawErrorCode);
         }
 
         return json.data;
@@ -239,6 +352,32 @@ class HttpClient {
                 return await wsClient.request<T>(wsAction, wsData);
             } catch (err: unknown) {
                 if (err instanceof WsRpcServerError && err.code === "UNAUTHORIZED") {
+                    if (this.refreshHandler) {
+                        const refreshed = await this.attemptRefresh();
+                        if (refreshed) {
+                            const wsReady = await wsClient.waitUntilReady(1500);
+                            if (wsReady) {
+                                try {
+                                    return await wsClient.request<T>(wsAction, wsData);
+                                } catch (retryErr: unknown) {
+                                    if (
+                                        retryErr instanceof WsRpcServerError &&
+                                        retryErr.code === "UNAUTHORIZED"
+                                    ) {
+                                        this.unauthorizedHandler?.();
+                                        throw retryErr;
+                                    }
+                                    if (!(retryErr instanceof WsTransportUnavailableError)) {
+                                        throw retryErr;
+                                    }
+                                    return await httpFallback();
+                                }
+                            }
+                            return await httpFallback();
+                        }
+                        this.unauthorizedHandler?.();
+                        throw err;
+                    }
                     this.unauthorizedHandler?.();
                 }
                 if (!(err instanceof WsTransportUnavailableError)) {
@@ -277,6 +416,12 @@ class HttpClient {
         return await this.request<AuthLoginSuccessResult>("/auth/2fa/verify", {
             method: "POST",
             body: JSON.stringify(input),
+        });
+    }
+
+    async refreshSession(): Promise<AuthRefreshResult> {
+        return await this.request<AuthRefreshResult>("/auth/refresh", {
+            method: "POST",
         });
     }
 
@@ -691,6 +836,27 @@ class HttpClient {
             const queryString = query.toString() ? `?${query.toString()}` : "";
             return this.request<PerformanceDashboardResponse>(
                 `/metrics/performance-dashboard${queryString}`
+            );
+        });
+    }
+
+    async getOfficialWhalePnl(
+        params: { period?: PerformanceWindow; targetAddress?: string; maxPoints?: number } = {}
+    ): Promise<OfficialWhalePnlResponse> {
+        const wsPayload: Record<string, unknown> = {};
+        if (params.period) wsPayload.period = params.period;
+        if (params.targetAddress) wsPayload.targetAddress = params.targetAddress;
+        if (params.maxPoints !== undefined) wsPayload.maxPoints = params.maxPoints;
+
+        return await this.transportRequest("whale-snapshots:official-pnl", wsPayload, () => {
+            const query = new URLSearchParams();
+            if (params.period) query.set("period", params.period);
+            if (params.targetAddress) query.set("targetAddress", params.targetAddress);
+            if (params.maxPoints !== undefined) query.set("maxPoints", String(params.maxPoints));
+
+            const queryString = query.toString() ? `?${query.toString()}` : "";
+            return this.request<OfficialWhalePnlResponse>(
+                `/whale-trades/official-pnl${queryString}`
             );
         });
     }
