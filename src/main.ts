@@ -2,6 +2,7 @@ import { formatDisplayVersion } from "@lotso-trading/shared";
 import { createPinia } from "pinia";
 import { createApp } from "vue";
 import App from "./App.vue";
+import "./style.css";
 import { getDashboardVersion } from "./stores/use-system.store.ts";
 import { useToastsStore } from "./stores/use-toasts.store.ts";
 import { installGlobalErrorHandlers } from "./utils/global-error-handler.ts";

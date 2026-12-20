@@ -6,11 +6,18 @@ async function readDashboardFile(relativePath: string): Promise<string> {
     return await Deno.readTextFile(fileUrl);
 }
 
-Deno.test("index.html - configure maxWidth 8xl et préserve position: sticky", async () => {
-    const html = await readDashboardFile("index.html");
+Deno.test("style.css & index.html - configure maxWidth 8xl en local sans CDN et préserve position: sticky", async () => {
+    const [html, css] = await Promise.all([
+        readDashboardFile("index.html"),
+        readDashboardFile("src/style.css"),
+    ]);
 
-    assertMatch(html, /maxWidth\s*:\s*\{\s*['"]8xl['"]\s*:\s*['"]120rem['"]/);
-    assertMatch(html, /overflow-x:\s*clip;/);
+    assertNotMatch(html, /cdn\.tailwindcss\.com/);
+    assertMatch(css, /@import\s+["']tailwindcss["'];/);
+    assertMatch(css, /@custom-variant\s+dark/);
+    assertMatch(css, /--container-8xl:\s*120rem;/);
+    assertMatch(css, /overflow-x:\s*clip;/);
+    assertNotMatch(css, /overflow-x:\s*hidden/);
     assertNotMatch(html, /overflow-x:\s*hidden/);
     assertNotMatch(html, /overflow-x-hidden/);
 });
