@@ -434,7 +434,7 @@ Deno.test("Audit vues Task 3 - QR local sans fuite, zéro dialogue natif, zéro 
     assertMatch(accountVue, /AppConfirmModal/);
     assertMatch(accountVue, /Notification\.requestPermission/);
     assertMatch(accountVue, /await\s+authStore\.logout\(\)/);
-    assertMatch(accountVue, /authStore\.openLoginModal\(\)/);
+    assertMatch(accountVue, /authStore\.openLoginPage\("#synthesis"\)/);
     assertMatch(accountVue, /authStore\.user\?\.id/);
 
     // UsersAdminView : pas de reset 2FA admin inexistant, génération mot de passe fort, modals AppModal/AppConfirmModal, aria-label recherche

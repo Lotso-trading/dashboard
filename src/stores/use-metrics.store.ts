@@ -147,6 +147,7 @@ export const useMetricsStore = defineStore("metrics", () => {
 
     const performanceHistory = ref<PerformancePoint[]>([]);
     const performanceDashboard = ref<PerformanceDashboardResponse | null>(null);
+    const performanceDashboardError = ref<string | null>(null);
     const dashboardFilter = usePersistedRef<DashboardChartFilterState>(
         STORAGE_KEY_DASHBOARD_FILTER,
         readStoredJson(
@@ -184,6 +185,7 @@ export const useMetricsStore = defineStore("metrics", () => {
 
     const isLoading = ref(false);
     const isDashboardLoading = ref(false);
+    let dashboardRequestSeq = 0;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
     async function fetchMetrics(): Promise<void> {
@@ -198,17 +200,31 @@ export const useMetricsStore = defineStore("metrics", () => {
     }
 
     async function fetchPerformanceDashboard(silent = false): Promise<void> {
+        const requestSeq = ++dashboardRequestSeq;
         if (!silent) {
             isDashboardLoading.value = true;
+            performanceDashboardError.value = null;
         }
         try {
-            performanceDashboard.value = await api.getPerformanceDashboard(
+            const nextDashboard = await api.getPerformanceDashboard(
                 getActiveDashboardQueryParams()
             );
+            if (requestSeq !== dashboardRequestSeq) {
+                return;
+            }
+            performanceDashboard.value = nextDashboard;
+            performanceDashboardError.value = null;
         } catch (err: unknown) {
+            if (requestSeq !== dashboardRequestSeq) {
+                return;
+            }
+            performanceDashboardError.value =
+                err instanceof Error && err.message.trim().length > 0
+                    ? err.message
+                    : "Impossible de charger le cockpit de performance.";
             console.warn("[MetricsStore] Erreur chargement cockpit agrégé:", err);
         } finally {
-            if (!silent) {
+            if (requestSeq === dashboardRequestSeq) {
                 isDashboardLoading.value = false;
             }
         }
@@ -246,6 +262,7 @@ export const useMetricsStore = defineStore("metrics", () => {
     function handlePerformanceDashboardUpdated(updated: PerformanceDashboardResponse): void {
         if (updated && Array.isArray(updated.series)) {
             performanceDashboard.value = updated;
+            performanceDashboardError.value = null;
         }
     }
 
@@ -337,6 +354,7 @@ export const useMetricsStore = defineStore("metrics", () => {
     async function resetSimulation(): Promise<boolean> {
         try {
             await api.resetSimulation();
+            performanceDashboardError.value = null;
             await fetchMetrics();
             if (performanceDashboard.value !== null) {
                 await fetchPerformanceDashboard();
@@ -352,6 +370,7 @@ export const useMetricsStore = defineStore("metrics", () => {
         metrics,
         performanceHistory,
         performanceDashboard,
+        performanceDashboardError,
         dashboardFilter,
         botChartFilter,
         rejectionChartFilter,

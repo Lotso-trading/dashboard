@@ -297,7 +297,478 @@ Deno.test("HttpClient & useAuthStore - gèrent session HttpOnly, login V2, logou
         assertEquals(authStore.isAuthenticated, false);
         assertEquals(authStore.user, null);
         assertEquals(authStore.expiresAt, null);
+        assertEquals(authStore.refreshExpiresAt, null);
     } finally {
+        authStore.clearRefreshTimer();
         globalThis.fetch = originalFetch;
+    }
+});
+
+Deno.test("Refresh token - single-flight sur 5 requêtes 401 concurrentes + retry unique", async () => {
+    setActivePinia(createPinia());
+    const authStore = useAuthStore();
+    const originalFetch = globalThis.fetch;
+    const testUser = createTestUserProfile();
+    let refreshCalls = 0;
+    let accessTokenRefreshed = false;
+    const requestAttempts = new Map<string, number>();
+
+    try {
+        globalThis.fetch = ((url: string | URL | Request) => {
+            const urlStr = String(url);
+            if (urlStr === "/api/auth/login") {
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({
+                            success: true,
+                            data: {
+                                authenticated: true,
+                                requiresTwoFactor: false,
+                                role: "dashboard",
+                                userRole: "OPERATOR",
+                                sessionId: "sess-1",
+                                tokenType: "Bearer",
+                                accessToken: "old-jwt",
+                                expiresAt: Date.now() + 3600_000,
+                                refreshExpiresAt: new Date(Date.now() + 86_400_000 * 30).toISOString(),
+                                user: testUser,
+                            },
+                        }),
+                        { status: 200 }
+                    )
+                );
+            }
+            if (urlStr === "/api/auth/refresh") {
+                refreshCalls++;
+                return new Promise<Response>((resolve) => {
+                    setTimeout(() => {
+                        accessTokenRefreshed = true;
+                        resolve(
+                            new Response(
+                                JSON.stringify({
+                                    success: true,
+                                    data: {
+                                        authenticated: true,
+                                        user: testUser,
+                                        expiresAt: Date.now() + 7200_000,
+                                        refreshExpiresAt: "2027-01-20T00:00:00.000Z",
+                                        twoFactorSetupRequired: false,
+                                    },
+                                }),
+                                { status: 200 }
+                            )
+                        );
+                    }, 20);
+                });
+            }
+            if (urlStr === "/api/auth/logout") {
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({ success: true, data: { authenticated: false } }),
+                        { status: 200 }
+                    )
+                );
+            }
+            const attempt = (requestAttempts.get(urlStr) ?? 0) + 1;
+            requestAttempts.set(urlStr, attempt);
+            if (!accessTokenRefreshed) {
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({
+                            success: false,
+                            error: { code: "UnauthorizedException", message: "Token expiré" },
+                        }),
+                        { status: 401 }
+                    )
+                );
+            }
+            return Promise.resolve(
+                new Response(
+                    JSON.stringify({
+                        success: true,
+                        data: { id: urlStr, ok: true },
+                    }),
+                    { status: 200 }
+                )
+            );
+        }) as typeof fetch;
+
+        assertEquals(await authStore.login({ username: "operator", password: "valid-pass" }), true);
+        const results = await Promise.all([
+            api.getMyAccount(),
+            api.getUsers(),
+            api.getLogsStats(),
+            api.getSessions(),
+            api.getSystemConfig(),
+        ]);
+
+        assertEquals(results.length, 5);
+        assertEquals(refreshCalls, 1);
+        assertEquals(authStore.isAuthenticated, true);
+        assertEquals(authStore.refreshExpiresAt, "2027-01-20T00:00:00.000Z");
+        for (const count of requestAttempts.values()) {
+            assertEquals(count, 2);
+        }
+    } finally {
+        await authStore.logout();
+        authStore.clearRefreshTimer();
+        globalThis.fetch = originalFetch;
+    }
+});
+
+Deno.test("Refresh token - 401 expire la session une seule fois, erreur transitoire 500/réseau ne déconnecte pas", async () => {
+    setActivePinia(createPinia());
+    const authStore = useAuthStore();
+    const originalFetch = globalThis.fetch;
+    const originalLocalStorage = globalThis.localStorage;
+    const storageMap = new Map<string, string>();
+    const testUser = createTestUserProfile();
+    let refreshMode: "500" | "network" | "401" = "500";
+    let refreshCalls = 0;
+
+    try {
+        Object.defineProperty(globalThis, "localStorage", {
+            configurable: true,
+            value: {
+                getItem: (k: string) => storageMap.get(k) ?? null,
+                setItem: (k: string, v: string) => {
+                    storageMap.set(k, v);
+                },
+                removeItem: (k: string) => {
+                    storageMap.delete(k);
+                },
+            },
+        });
+
+        globalThis.fetch = ((url: string | URL | Request) => {
+            const urlStr = String(url);
+            if (urlStr === "/api/auth/login") {
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({
+                            success: true,
+                            data: {
+                                authenticated: true,
+                                requiresTwoFactor: false,
+                                role: "dashboard",
+                                userRole: "OPERATOR",
+                                sessionId: "sess-1",
+                                tokenType: "Bearer",
+                                accessToken: "jwt",
+                                expiresAt: Date.now() + 3600_000,
+                                refreshExpiresAt: "2027-01-20T00:00:00.000Z",
+                                user: testUser,
+                            },
+                        }),
+                        { status: 200 }
+                    )
+                );
+            }
+            if (urlStr === "/api/auth/refresh") {
+                refreshCalls++;
+                if (refreshMode === "500") {
+                    return Promise.resolve(
+                        new Response(
+                            JSON.stringify({
+                                success: false,
+                                error: { code: "InternalServerError", message: "API indisponible" },
+                            }),
+                            { status: 500 }
+                        )
+                    );
+                }
+                if (refreshMode === "network") {
+                    return Promise.reject(new TypeError("Failed to fetch"));
+                }
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({
+                            success: false,
+                            error: { code: "UnauthorizedException", message: "Refresh révoqué" },
+                        }),
+                        { status: 401 }
+                    )
+                );
+            }
+            return Promise.resolve(
+                new Response(
+                    JSON.stringify({
+                        success: false,
+                        error: { code: "UnauthorizedException", message: "Token expiré" },
+                    }),
+                    { status: 401 }
+                )
+            );
+        }) as typeof fetch;
+
+        assertEquals(await authStore.login({ username: "operator", password: "valid-pass" }), true);
+        assertEquals(storageMap.get("lotso_has_session"), "1");
+
+        // 1. Erreur 500 -> utilisateur toujours connecté
+        refreshMode = "500";
+        let threw500 = false;
+        try {
+            await api.getMyAccount();
+        } catch {
+            threw500 = true;
+        }
+        assertEquals(threw500, true);
+        assertEquals(authStore.isAuthenticated, true);
+        assertEquals(authStore.error, null);
+        assertEquals(storageMap.get("lotso_has_session"), "1");
+
+        // 2. Erreur réseau -> utilisateur toujours connecté
+        refreshMode = "network";
+        let threwNetwork = false;
+        try {
+            await api.getMyAccount();
+        } catch {
+            threwNetwork = true;
+        }
+        assertEquals(threwNetwork, true);
+        assertEquals(authStore.isAuthenticated, true);
+        assertEquals(authStore.error, null);
+
+        // 3. Refresh 401 -> session expirée + hint nettoyé (1 seul appel refresh malgré 2 requêtes concurrentes)
+        refreshMode = "401";
+        refreshCalls = 0;
+        const outcomes = await Promise.allSettled([api.getMyAccount(), api.getUsers()]);
+        assertEquals(outcomes.every((o) => o.status === "rejected"), true);
+        assertEquals(refreshCalls, 1);
+        assertEquals(authStore.isAuthenticated, false);
+        assertEquals(authStore.refreshExpiresAt, null);
+        assertEquals(authStore.error, "Votre session a expiré. Veuillez vous reconnecter.");
+        assertEquals(storageMap.has("lotso_has_session"), false);
+    } finally {
+        authStore.clearRefreshTimer();
+        globalThis.fetch = originalFetch;
+        Object.defineProperty(globalThis, "localStorage", {
+            configurable: true,
+            value: originalLocalStorage,
+        });
+    }
+});
+
+Deno.test("checkSession - utilise lotso_has_session pour rafraîchir silencieusement sans bruit invité", async () => {
+    setActivePinia(createPinia());
+    const authStore = useAuthStore();
+    const originalFetch = globalThis.fetch;
+    const originalLocalStorage = globalThis.localStorage;
+    const storageMap = new Map<string, string>();
+    const testUser = createTestUserProfile();
+    let refreshCalls = 0;
+
+    try {
+        Object.defineProperty(globalThis, "localStorage", {
+            configurable: true,
+            value: {
+                getItem: (k: string) => storageMap.get(k) ?? null,
+                setItem: (k: string, v: string) => {
+                    storageMap.set(k, v);
+                },
+                removeItem: (k: string) => {
+                    storageMap.delete(k);
+                },
+            },
+        });
+
+        globalThis.fetch = ((url: string | URL | Request) => {
+            const urlStr = String(url);
+            if (urlStr === "/api/auth/session") {
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({
+                            success: true,
+                            data: { authenticated: false, setupRequired: false },
+                        }),
+                        { status: 200 }
+                    )
+                );
+            }
+            if (urlStr === "/api/auth/refresh") {
+                refreshCalls++;
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({
+                            success: true,
+                            data: {
+                                authenticated: true,
+                                user: testUser,
+                                expiresAt: Date.now() + 3600_000,
+                                refreshExpiresAt: "2027-01-20T00:00:00.000Z",
+                            },
+                        }),
+                        { status: 200 }
+                    )
+                );
+            }
+            return Promise.resolve(
+                new Response(JSON.stringify({ success: true, data: {} }), { status: 200 })
+            );
+        }) as typeof fetch;
+
+        // Sans hint : aucun appel /api/auth/refresh
+        assertEquals(await authStore.checkSession(), false);
+        assertEquals(refreshCalls, 0);
+
+        // Avec hint : restaure silencieusement la session
+        storageMap.set("lotso_has_session", "1");
+        assertEquals(await authStore.checkSession(), true);
+        assertEquals(refreshCalls, 1);
+        assertEquals(authStore.isAuthenticated, true);
+        assertEquals(authStore.user?.username, "operator");
+    } finally {
+        authStore.clearRefreshTimer();
+        globalThis.fetch = originalFetch;
+        Object.defineProperty(globalThis, "localStorage", {
+            configurable: true,
+            value: originalLocalStorage,
+        });
+    }
+});
+
+Deno.test("WS UNAUTHORIZED RPC et fermeture 4001 déclenchent refresh single-flight", async () => {
+    setActivePinia(createPinia());
+    const authStore = useAuthStore();
+    const originalFetch = globalThis.fetch;
+    const originalLocation = (globalThis as unknown as { location?: unknown }).location;
+    const originalWebSocket = globalThis.WebSocket;
+    const testUser = createTestUserProfile();
+    const sockets: MockWs[] = [];
+    let refreshCalls = 0;
+
+    class MockWs {
+        static readonly CONNECTING = 0;
+        static readonly OPEN = 1;
+        static readonly CLOSING = 2;
+        static readonly CLOSED = 3;
+
+        readyState = MockWs.CONNECTING;
+        onopen: (() => void) | null = null;
+        onmessage: ((evt: { data: string }) => void) | null = null;
+        onclose: ((evt?: { code?: number }) => void) | null = null;
+        onerror: (() => void) | null = null;
+
+        constructor(public readonly url: string) {
+            sockets.push(this);
+            setTimeout(() => {
+                if (this.readyState === MockWs.CLOSED) return;
+                this.readyState = MockWs.OPEN;
+                this.onopen?.();
+            }, 0);
+        }
+
+        send(raw: string): void {
+            const frame = JSON.parse(raw) as { event?: string; requestId?: string; action?: string };
+            if (frame.event === "ws:request" && frame.requestId && frame.action === "metrics:get") {
+                queueMicrotask(() => {
+                    if (refreshCalls === 0) {
+                        this.onmessage?.({
+                            data: JSON.stringify({
+                                event: "ws:response",
+                                requestId: frame.requestId,
+                                ok: false,
+                                error: { code: "UNAUTHORIZED", message: "JWT expiré" },
+                            }),
+                        });
+                    } else {
+                        this.onmessage?.({
+                            data: JSON.stringify({
+                                event: "ws:response",
+                                requestId: frame.requestId,
+                                ok: true,
+                                data: { totalTradedVolumeUsdc: 999 },
+                            }),
+                        });
+                    }
+                });
+            }
+        }
+
+        triggerServerClose(code: number): void {
+            this.readyState = MockWs.CLOSED;
+            this.onclose?.({ code });
+        }
+
+        close(): void {
+            this.readyState = MockWs.CLOSED;
+            this.onclose?.({ code: 1000 });
+        }
+    }
+
+    try {
+        (globalThis as unknown as { location: { protocol: string; host: string } }).location = {
+            protocol: "http:",
+            host: "localhost:5173",
+        };
+        (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWs;
+        globalThis.fetch = ((url: string | URL | Request) => {
+            const urlStr = String(url);
+            if (urlStr === "/api/auth/login") {
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({
+                            success: true,
+                            data: {
+                                authenticated: true,
+                                requiresTwoFactor: false,
+                                role: "dashboard",
+                                userRole: "OPERATOR",
+                                sessionId: "sess-ws",
+                                tokenType: "Bearer",
+                                accessToken: "jwt-1",
+                                expiresAt: Date.now() + 3600_000,
+                                user: testUser,
+                            },
+                        }),
+                        { status: 200 }
+                    )
+                );
+            }
+            if (urlStr === "/api/auth/refresh") {
+                refreshCalls++;
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({
+                            success: true,
+                            data: {
+                                authenticated: true,
+                                user: testUser,
+                                expiresAt: Date.now() + 3600_000,
+                                refreshExpiresAt: "2027-01-20T00:00:00.000Z",
+                            },
+                        }),
+                        { status: 200 }
+                    )
+                );
+            }
+            return Promise.resolve(
+                new Response(JSON.stringify({ success: true, data: {} }), { status: 200 })
+            );
+        }) as typeof fetch;
+
+        assertEquals(await authStore.login({ username: "operator", password: "valid-pass" }), true);
+        assertEquals(await wsClient.connectAndWait(1000), true);
+
+        // 1. WS RPC UNAUTHORIZED -> refresh + reconnexion + retry unique
+        const metrics = await api.getMetrics();
+        assertEquals(metrics.totalTradedVolumeUsdc, 999);
+        assertEquals(refreshCalls, 1);
+        assertEquals(sockets.length, 2);
+
+        // 2. Fermeture serveur code 4001 -> déclenche refresh
+        await wsClient.waitUntilReady(1000);
+        sockets[1]?.triggerServerClose(4001);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assertEquals(refreshCalls, 2);
+        assertEquals(authStore.isAuthenticated, true);
+    } finally {
+        wsClient.disconnect();
+        authStore.clearRefreshTimer();
+        globalThis.fetch = originalFetch;
+        (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
+        if (originalLocation !== undefined) {
+            (globalThis as unknown as { location: unknown }).location = originalLocation;
+        }
     }
 });

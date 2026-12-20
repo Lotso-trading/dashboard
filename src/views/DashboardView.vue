@@ -42,6 +42,7 @@ import {
     type DashboardTab,
     getTabHash,
     getVisibleTabDefinitions,
+    isLoginLocation,
     type NavigationAuthContext,
     parseHashToTab,
     resolveTabNavigation,
@@ -93,14 +94,18 @@ function updateHash(tab: DashboardTab): void {
     }
 }
 
-function handleRedirectFeedback(reason: "unauthenticated" | "forbidden" | null): void {
+function handleRedirectFeedback(
+    reason: "unauthenticated" | "forbidden" | null,
+    attemptedTab?: DashboardTab
+): void {
     if (reason === "unauthenticated") {
         toastsStore.pushToast({
             tone: "info",
             title: "Connexion requise",
             message: "Connectez-vous pour accéder à cette section protégée.",
         });
-        authStore.openLoginModal();
+        const returnTo = attemptedTab ? getTabHash(attemptedTab) : undefined;
+        authStore.openLoginPage(returnTo, { notice: "protected" });
     } else if (reason === "forbidden") {
         toastsStore.pushToast({
             tone: "warning",
@@ -112,10 +117,14 @@ function handleRedirectFeedback(reason: "unauthenticated" | "forbidden" | null):
 
 function setTab(tab: DashboardTab): void {
     const resolved = resolveTabNavigation(tab, navAuthContext.value);
+    if (resolved.redirected && resolved.reason === "unauthenticated") {
+        handleRedirectFeedback(resolved.reason, tab);
+        return;
+    }
     currentTab.value = resolved.tab;
     updateHash(resolved.tab);
     if (resolved.redirected) {
-        handleRedirectFeedback(resolved.reason);
+        handleRedirectFeedback(resolved.reason, tab);
     }
     ensureOverviewDashboardLoaded();
     scrollActiveTabIntoView();
@@ -123,6 +132,9 @@ function setTab(tab: DashboardTab): void {
 
 function syncTabFromHash(shouldLazyFetch = true): void {
     if (typeof window === "undefined") return;
+    if (isLoginLocation(window.location.hash, window.location.pathname)) {
+        return;
+    }
     const requested = parseHashToTab(window.location.hash);
 
     if (authStore.isCheckingSession && !canAccessTab(requested, navAuthContext.value)) {
@@ -130,10 +142,14 @@ function syncTabFromHash(shouldLazyFetch = true): void {
     }
 
     const resolved = resolveTabNavigation(requested, navAuthContext.value);
+    if (resolved.redirected && resolved.reason === "unauthenticated") {
+        handleRedirectFeedback(resolved.reason, requested);
+        return;
+    }
     currentTab.value = resolved.tab;
     if (resolved.redirected) {
         updateHash(resolved.tab);
-        handleRedirectFeedback(resolved.reason);
+        handleRedirectFeedback(resolved.reason, requested);
     }
     if (shouldLazyFetch) {
         ensureOverviewDashboardLoaded();
@@ -234,9 +250,16 @@ watch(
 watch(
     [() => authStore.isCheckingSession, () => authStore.isAuthenticated, () => authStore.userRole],
     ([checking]) => {
-        if (checking) return;
+        if (checking || authStore.loginPageOpen) return;
         if (!canAccessTab(currentTab.value, navAuthContext.value)) {
+            const attempted = currentTab.value;
             currentTab.value = "OVERVIEW";
+            if (!authStore.isAuthenticated) {
+                authStore.openLoginPage(getTabHash(attempted), {
+                    notice: authStore.error?.includes("expiré") ? "expired" : "protected",
+                });
+                return;
+            }
             updateHash("OVERVIEW");
             ensureOverviewDashboardLoaded();
             return;

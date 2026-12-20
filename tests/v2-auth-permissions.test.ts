@@ -14,7 +14,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { api, shouldNotifySessionExpired } from "../src/api/http-client.ts";
 import { wsClient } from "../src/api/websocket-client.ts";
 import { usePermissions } from "../src/composables/use-permissions.ts";
-import { useAuthStore } from "../src/stores/use-auth.store.ts";
+import { computeProactiveRefreshDelayMs, useAuthStore } from "../src/stores/use-auth.store.ts";
 import { useToastsStore } from "../src/stores/use-toasts.store.ts";
 import { installGlobalErrorHandlers } from "../src/utils/global-error-handler.ts";
 
@@ -76,7 +76,7 @@ Deno.test("useAuthStore & usePermissions - état non connecté par défaut (lect
         assertEquals(authStore.userRole, null);
         assertEquals(authStore.setupRequired, false);
         assertEquals(authStore.pending2faChallenge, null);
-        assertEquals(authStore.loginModalOpen, false);
+        assertEquals(authStore.loginPageOpen, false);
 
         assertEquals(permissions.isAuthenticated.value, false);
         assertEquals(permissions.canOperate.value, false);
@@ -86,7 +86,7 @@ Deno.test("useAuthStore & usePermissions - état non connecté par défaut (lect
 
         const allowed = permissions.requireAction("ajouter une baleine");
         assertEquals(allowed, false);
-        assertEquals(authStore.loginModalOpen, true);
+        assertEquals(authStore.loginPageOpen, true);
         assertEquals(toastsStore.toasts.length, 1);
         assertEquals(toastsStore.toasts[0]?.tone, "info");
     } finally {
@@ -191,7 +191,7 @@ Deno.test("useAuthStore - gère setupAdmin puis login 2FA (requiresTwoFactor -> 
         assertEquals(authStore.isAuthenticated, false);
 
         // 3. Login qui déclenche un challenge 2FA
-        authStore.openLoginModal();
+        authStore.openLoginPage();
         const loginDone = await authStore.login({
             username: "boss",
             password: "StrongPassword!123",
@@ -213,10 +213,11 @@ Deno.test("useAuthStore - gère setupAdmin puis login 2FA (requiresTwoFactor -> 
         assertEquals(ok2fa, true);
         assertEquals(authStore.isAuthenticated, true);
         assertEquals(authStore.pending2faChallenge, null);
-        assertEquals(authStore.loginModalOpen, false);
+        assertEquals(authStore.loginPageOpen, false);
         assertEquals(authStore.user?.role, "ADMIN");
         assertEquals(authStore.role, "ADMIN");
     } finally {
+        authStore.clearRefreshTimer();
         globalThis.fetch = originalFetch;
         toastsStore.clearToasts();
     }
@@ -238,7 +239,7 @@ Deno.test("usePermissions - matrice RBAC VIEWER / OPERATOR / ADMIN et requireAct
         assertEquals(permissions.isReadOnly.value, true);
 
         assertEquals(permissions.requireAction("modifier une cible"), false);
-        assertEquals(authStore.loginModalOpen, false);
+        assertEquals(authStore.loginPageOpen, false);
         assertEquals(toastsStore.toasts.length, 1);
         assertEquals(toastsStore.toasts[0]?.tone, "warning");
         assertEquals(
@@ -857,7 +858,110 @@ Deno.test("Final Fix Wave - useToastsStore (MAX_VISIBLE_TOASTS=5, durationMs=0),
         assertEquals(authStore.isAuthenticated, false);
         assertEquals(authStore.twoFactorSetupRequired, false);
     } finally {
+        authStore.clearRefreshTimer();
         toastsStore.clearToasts();
         globalThis.fetch = originalFetch;
+    }
+});
+
+Deno.test("Login page navigation (#login + returnTo + /login + délai refresh proactif)", async () => {
+    setActivePinia(createPinia());
+    const authStore = useAuthStore();
+    const originalFetch = globalThis.fetch;
+    const originalWindow = (globalThis as unknown as { window?: unknown }).window;
+    const replacedUrls: string[] = [];
+
+    const mockWindow = {
+        location: { hash: "#synthesis", pathname: "/" },
+        history: {
+            replaceState: (_data: unknown, _unused: string, url: string) => {
+                replacedUrls.push(url);
+                const hashIdx = url.indexOf("#");
+                mockWindow.location.pathname = hashIdx >= 0 ? url.slice(0, hashIdx) || "/" : url;
+                mockWindow.location.hash = hashIdx >= 0 ? url.slice(hashIdx) : "";
+            },
+        },
+    };
+
+    try {
+        (globalThis as unknown as { window: unknown }).window = mockWindow;
+        globalThis.fetch = ((url: string | URL | Request) => {
+            if (String(url) === "/api/auth/login") {
+                return Promise.resolve(
+                    jsonResponse({
+                        authenticated: true,
+                        requiresTwoFactor: false,
+                        role: "dashboard",
+                        userRole: "ADMIN",
+                        sessionId: "sess-nav",
+                        tokenType: "Bearer",
+                        accessToken: "jwt-nav",
+                        expiresAt: Date.now() + 3600_000,
+                        user: createMockUser({ role: "ADMIN" }),
+                    })
+                );
+            }
+            if (String(url) === "/api/auth/logout") {
+                return Promise.resolve(jsonResponse({ authenticated: false }));
+            }
+            return Promise.resolve(jsonResponse({}));
+        }) as typeof fetch;
+
+        // 1. Redirection depuis route protégée #users -> #login puis retour sur #users après login
+        authStore.openLoginPage("#users", { notice: "protected" });
+        assertEquals(authStore.loginPageOpen, true);
+        assertEquals(authStore.returnToHash, "#users");
+        assertEquals(authStore.loginNotice, "protected");
+        assertEquals(mockWindow.location.hash, "#login");
+
+        assertEquals(
+            await authStore.login({ username: "alice", password: "ValidPassword!123" }),
+            true
+        );
+        assertEquals(authStore.loginPageOpen, false);
+        assertEquals(authStore.returnToHash, null);
+        assertEquals(mockWindow.location.hash, "#users");
+
+        // 2. Logout puis annulation depuis route protégée -> #synthesis (pas de boucle vers #login)
+        await authStore.logout();
+        authStore.openLoginPage("#users");
+        authStore.closeLoginPage(true);
+        assertEquals(authStore.loginPageOpen, false);
+        assertEquals(mockWindow.location.hash, "#synthesis");
+
+        // 3. Annulation depuis route publique -> restaure la route publique (#targets)
+        mockWindow.location.hash = "#targets";
+        authStore.openLoginPage();
+        assertEquals(mockWindow.location.hash, "#login");
+        authStore.closeLoginPage(true);
+        assertEquals(mockWindow.location.hash, "#targets");
+
+        // 4. Accès direct via pathname /login -> remplace l'URL en /#synthesis à la sortie
+        mockWindow.location.pathname = "/login";
+        mockWindow.location.hash = "";
+        authStore.syncLoginRouteFromLocation();
+        assertEquals(authStore.loginPageOpen, true);
+        authStore.closeLoginPage(true);
+        assertEquals(replacedUrls.includes("/#synthesis"), true);
+        assertEquals(mockWindow.location.pathname, "/");
+        assertEquals(mockWindow.location.hash, "#synthesis");
+
+        // 5. Bornes du timer proactif (anti-overflow 32 bits + lead time)
+        const now = 1_700_000_000_000;
+        assertEquals(computeProactiveRefreshDelayMs(now - 10_000, now), 5_000);
+        assertEquals(computeProactiveRefreshDelayMs(now + 100_000, now), 80_000);
+        assertEquals(computeProactiveRefreshDelayMs(now + 3_600_000, now), 3_480_000);
+        assertEquals(
+            computeProactiveRefreshDelayMs(now + 86_400_000 * 60, now),
+            2_147_483_647
+        );
+    } finally {
+        authStore.clearRefreshTimer();
+        globalThis.fetch = originalFetch;
+        if (originalWindow !== undefined) {
+            (globalThis as unknown as { window: unknown }).window = originalWindow;
+        } else {
+            delete (globalThis as unknown as { window?: unknown }).window;
+        }
     }
 });

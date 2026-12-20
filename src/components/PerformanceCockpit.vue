@@ -21,6 +21,8 @@ const metricsStore = useMetricsStore();
 const targetsStore = useTargetsStore();
 
 const dashboard = computed(() => metricsStore.performanceDashboard);
+const error = computed(() => metricsStore.performanceDashboardError);
+const hasData = computed(() => dashboard.value !== null);
 const isLoading = computed(() => metricsStore.isDashboardLoading);
 const selectedPeriod = computed(() => metricsStore.dashboardFilter.period);
 const selectedTarget = computed(() => metricsStore.dashboardFilter.targetAddress);
@@ -179,7 +181,7 @@ function onSelectTargetChange(event: Event): void {
 
     <!-- État de chargement initial -->
     <div
-      v-if="isLoading && !dashboard"
+      v-if="isLoading && !hasData"
       class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-10 text-center space-y-2"
     >
       <AppIcon name="refresh-cw" :size="22" class="animate-spin text-blue-500 mx-auto" />
@@ -187,18 +189,67 @@ function onSelectTargetChange(event: Event): void {
         Calcul et agrégation du cockpit de performance…
       </p>
       <p class="text-xs text-slate-500 dark:text-slate-400">
-        Downsampling côté serveur et préparation des marqueurs clés.
+        En attente des données du serveur (préparation du cache et des marqueurs clés).
       </p>
     </div>
 
-    <!-- Pile des 3 graphiques spécialisés -->
-    <template v-else-if="dashboard">
+    <!-- État d'erreur sans données déjà chargées -->
+    <div
+      v-else-if="error && !hasData"
+      role="alert"
+      class="bg-rose-500/10 border border-rose-500/30 rounded-2xl p-6 sm:p-8 text-center space-y-3"
+    >
+      <AppIcon name="alert-triangle" :size="22" class="text-rose-500 mx-auto" />
+      <div class="space-y-1">
+        <p class="text-sm font-semibold text-rose-700 dark:text-rose-300">
+          Impossible de charger le cockpit de performance
+        </p>
+        <p class="text-xs text-rose-700/80 dark:text-rose-300/80 max-w-xl mx-auto">
+          {{ error }}
+        </p>
+      </div>
+      <button
+        type="button"
+        @click="metricsStore.fetchPerformanceDashboard(false)"
+        :disabled="isLoading"
+        class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl border border-rose-500/30 bg-white dark:bg-[#0B0E14] text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 transition cursor-pointer disabled:opacity-50"
+      >
+        <AppIcon name="refresh-cw" :size="13" :class="isLoading ? 'animate-spin' : ''" />
+        <span>Réessayer</span>
+      </button>
+    </div>
+
+    <!-- Pile des 3 graphiques spécialisés (conservés montés pendant les actualisations) -->
+    <template v-else-if="hasData">
+      <div
+        v-if="error"
+        role="alert"
+        class="bg-amber-500/10 border border-amber-500/30 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+      >
+        <div class="flex items-start gap-2.5 text-amber-800 dark:text-amber-300">
+          <AppIcon name="alert-triangle" :size="15" class="text-amber-500 mt-0.5 shrink-0" />
+          <p>
+            <span class="font-semibold">Actualisation échouée — données précédentes affichées :</span>
+            {{ error }}
+          </p>
+        </div>
+        <button
+          type="button"
+          @click="metricsStore.fetchPerformanceDashboard(false)"
+          :disabled="isLoading"
+          class="self-start sm:self-center shrink-0 inline-flex items-center gap-1.5 h-7 px-3 rounded-lg border border-amber-500/30 bg-white/80 dark:bg-[#0B0E14] text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/15 transition cursor-pointer disabled:opacity-50"
+        >
+          <AppIcon name="refresh-cw" :size="12" :class="isLoading ? 'animate-spin' : ''" />
+          <span>Réessayer</span>
+        </button>
+      </div>
+
       <BotVsWhalesChart />
       <RejectionImpactChart />
       <WhalePerformanceChart />
     </template>
 
-    <!-- Fallback en cas d'indisponibilité -->
+    <!-- État vide strictement hors chargement et hors erreur -->
     <div
       v-else
       class="bg-white dark:bg-[#121721] border border-slate-200/90 dark:border-slate-800/80 rounded-2xl p-8 text-center text-xs text-slate-500 dark:text-slate-400"
