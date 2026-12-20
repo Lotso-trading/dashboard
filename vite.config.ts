@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { parseDenoJsonVersion } from "@lotso-trading/shared";
+import tailwindcss from "@tailwindcss/vite";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
 
@@ -13,7 +14,7 @@ function readDashboardVersion(): string {
 }
 
 export default defineConfig({
-    plugins: [vue()],
+    plugins: [vue(), tailwindcss()],
     define: {
         __DASHBOARD_VERSION__: JSON.stringify(readDashboardVersion()),
     },
