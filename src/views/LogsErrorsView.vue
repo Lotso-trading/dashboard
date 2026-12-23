@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { SystemLogEntry, SystemLogLevel, SystemLogSource } from "@lotso-trading/shared";
 import { computed, onMounted, ref } from "vue";
+import BotTelemetryCard from "../components/BotTelemetryCard.vue";
 import ActionLockWrapper from "../components/ui/ActionLockWrapper.vue";
 import AppBadge, { type BadgeVariant } from "../components/ui/AppBadge.vue";
 import AppConfirmModal from "../components/ui/AppConfirmModal.vue";
@@ -278,6 +279,9 @@ onMounted(() => {
         </ActionLockWrapper>
       </template>
     </AppPageHeader>
+
+    <!-- Télémétrie Latence Bot -->
+    <BotTelemetryCard />
 
     <!-- KPIs 24h -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

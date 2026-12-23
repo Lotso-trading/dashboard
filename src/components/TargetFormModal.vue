@@ -60,55 +60,54 @@ const effectiveSizingMode = computed<SizingMode>(
 
 const globalDryRun = computed(() => Boolean(configStore.config?.dryRun ?? true));
 
+const asTrimmedText = (value: unknown): string => String(value ?? "").trim();
+
 const estimatedSampleOrder = computed(() => {
     const cfg = configStore.config;
     const weight = Math.max(0.01, Number(draft.weightMultiplier || 1));
-    const capNum = Number(draft.maxUsdcPerTrade);
+    const capText = asTrimmedText(draft.maxUsdcPerTrade);
+    const capNum = Number(capText);
     const effectiveCap =
-        draft.maxUsdcPerTrade.trim() !== "" && Number.isFinite(capNum) && capNum > 0
+        capText !== "" && Number.isFinite(capNum) && capNum > 0
             ? Math.min(cfg.maxCapPerTradeUsdc, capNum)
             : cfg.maxCapPerTradeUsdc;
 
     if (effectiveSizingMode.value === "FIXED_USDC") {
-        const fix =
-            draft.fixedAmountUsdc.trim() !== "" && Number(draft.fixedAmountUsdc) > 0
-                ? Number(draft.fixedAmountUsdc)
-                : cfg.fixedTradeAmountUsdc;
+        const fixText = asTrimmedText(draft.fixedAmountUsdc);
+        const fix = fixText !== "" && Number(fixText) > 0 ? Number(fixText) : cfg.fixedTradeAmountUsdc;
         return Math.min(effectiveCap, fix * weight);
     }
 
     if (effectiveSizingMode.value === "PROPORTIONAL_TO_WHALE") {
+        const propText = asTrimmedText(draft.whaleProportionPercent);
         const prop =
-            draft.whaleProportionPercent.trim() !== "" && Number(draft.whaleProportionPercent) > 0
-                ? Number(draft.whaleProportionPercent)
-                : cfg.whaleProportionPercent;
+            propText !== "" && Number(propText) > 0 ? Number(propText) : cfg.whaleProportionPercent;
         return Math.min(effectiveCap, 250 * (prop / 100) * weight);
     }
 
     if (effectiveSizingMode.value === "ADAPTIVE") {
+        const minText = asTrimmedText(draft.adaptiveMinDisplay);
+        const maxText = asTrimmedText(draft.adaptiveMaxDisplay);
         const minPct =
-            draft.adaptiveMinDisplay.trim() !== "" && Number(draft.adaptiveMinDisplay) > 0
-                ? Number(draft.adaptiveMinDisplay)
-                : (cfg.adaptiveMinPercent ?? 5);
+            minText !== "" && Number(minText) > 0 ? Number(minText) : (cfg.adaptiveMinPercent ?? 5);
         const maxPct =
-            draft.adaptiveMaxDisplay.trim() !== "" && Number(draft.adaptiveMaxDisplay) > 0
-                ? Number(draft.adaptiveMaxDisplay)
+            maxText !== "" && Number(maxText) > 0
+                ? Number(maxText)
                 : (cfg.adaptiveMaxPercent ?? 20);
         const pct = computeAdaptivePercent(250, minPct, maxPct, cfg.adaptiveThresholdUsdc ?? 250);
         return Math.min(effectiveCap, 250 * (pct / 100) * weight);
     }
 
     const base = cfg.simulatedBalanceUsdc || 1000;
-    const pctRatio =
-        draft.balancePercentDisplay.trim() !== "" && Number(draft.balancePercentDisplay) > 0
-            ? Number(draft.balancePercentDisplay) / 100
-            : cfg.balancePercentPerTrade;
+    const pctText = asTrimmedText(draft.balancePercentDisplay);
+    const pctRatio = pctText !== "" && Number(pctText) > 0 ? Number(pctText) / 100 : cfg.balancePercentPerTrade;
     return Math.min(effectiveCap, base * pctRatio * weight);
 });
 
 const capWarning = computed(() => {
-    const val = Number(draft.maxUsdcPerTrade);
-    if (draft.maxUsdcPerTrade.trim() !== "" && !Number.isNaN(val)) {
+    const capText = asTrimmedText(draft.maxUsdcPerTrade);
+    const val = Number(capText);
+    if (capText !== "" && !Number.isNaN(val)) {
         if (val > configStore.config.maxCapPerTradeUsdc) {
             return `Votre plafond global par ordre est de ${formatCurrency(configStore.config.maxCapPerTradeUsdc)}. Le bot prendra le plus bas des deux.`;
         }

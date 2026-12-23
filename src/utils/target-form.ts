@@ -163,12 +163,12 @@ interface ParsedNumberFieldResult {
 }
 
 function parseOptionalNumberField(
-    raw: string,
+    raw: string | number | null | undefined,
     label: string,
     isEditMode: boolean,
     options: { min: number; max?: number; allowZero?: boolean; integer?: boolean }
 ): ParsedNumberFieldResult {
-    const trimmed = raw.trim();
+    const trimmed = String(raw ?? "").trim();
     if (trimmed === "") {
         return { ok: true, value: isEditMode ? null : undefined };
     }
