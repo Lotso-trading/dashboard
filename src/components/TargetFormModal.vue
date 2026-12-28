@@ -74,7 +74,8 @@ const estimatedSampleOrder = computed(() => {
 
     if (effectiveSizingMode.value === "FIXED_USDC") {
         const fixText = asTrimmedText(draft.fixedAmountUsdc);
-        const fix = fixText !== "" && Number(fixText) > 0 ? Number(fixText) : cfg.fixedTradeAmountUsdc;
+        const fix =
+            fixText !== "" && Number(fixText) > 0 ? Number(fixText) : cfg.fixedTradeAmountUsdc;
         return Math.min(effectiveCap, fix * weight);
     }
 
@@ -100,7 +101,8 @@ const estimatedSampleOrder = computed(() => {
 
     const base = cfg.simulatedBalanceUsdc || 1000;
     const pctText = asTrimmedText(draft.balancePercentDisplay);
-    const pctRatio = pctText !== "" && Number(pctText) > 0 ? Number(pctText) / 100 : cfg.balancePercentPerTrade;
+    const pctRatio =
+        pctText !== "" && Number(pctText) > 0 ? Number(pctText) / 100 : cfg.balancePercentPerTrade;
     return Math.min(effectiveCap, base * pctRatio * weight);
 });
 
