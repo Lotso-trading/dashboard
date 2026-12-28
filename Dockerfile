@@ -21,11 +21,13 @@ RUN --mount=type=secret,id=github_token \
         deno task build \
     '
 
-FROM nginx:alpine AS production-stage
+FROM nginxinc/nginx-unprivileged:alpine AS production-stage
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build-stage /app/dist /usr/share/nginx/html
+COPY --chown=101:101 nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build-stage --chown=101:101 /app/dist /usr/share/nginx/html
 
-EXPOSE 80
+EXPOSE 8080
+
+USER 101
 
 CMD ["nginx", "-g", "daemon off;"]
