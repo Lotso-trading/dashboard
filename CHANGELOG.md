@@ -1,3 +1,40 @@
+## [1.4.2](https://github.com/Lotso-trading/dashboard/compare/v1.4.1...v1.4.2) (2026-12-28)
+
+### 🐛 Bug Fixes
+
+* **security:** upgrade Alpine OS packages in runtime image ([da0f872](https://github.com/Lotso-trading/dashboard/commit/da0f8728164e74c92689dac907a534d6fdf329e9))
+
+## [1.4.1](https://github.com/Lotso-trading/dashboard/compare/v1.4.0...v1.4.1) (2026-12-28)
+
+### 🐛 Bug Fixes
+
+* **security:** switch to nginx-unprivileged on port 8080 and prepare central deploy ([c487c07](https://github.com/Lotso-trading/dashboard/commit/c487c07763aa248a76bccdbd244eb6148b887345))
+
+## [1.4.0](https://github.com/Lotso-trading/dashboard/compare/v1.3.0...v1.4.0) (2026-12-20)
+
+### ✨ Features
+
+* **styles:** add Tailwind CSS parser configuration for directives ([673903a](https://github.com/Lotso-trading/dashboard/commit/673903a6ae080a9982ac8d5e37825b62633bb564))
+* **styles:** integrate Tailwind CSS and add custom styles for dark mode ([8c69077](https://github.com/Lotso-trading/dashboard/commit/8c69077f835e1b122037d753be15337e4d6e9483))
+
+## [1.3.0](https://github.com/Lotso-trading/dashboard/compare/v1.2.0...v1.3.0) (2026-12-20)
+
+### ✨ Features
+
+* **dashboard:** enhance login handling and redirect feedback for protected routes ([5d51d25](https://github.com/Lotso-trading/dashboard/commit/5d51d25d43ef94c9702446f3b1823c323db01953))
+* **metrics:** add official whale PnL chart and enhance performance cockpit ([dae35f7](https://github.com/Lotso-trading/dashboard/commit/dae35f7c96b7b3e701e6943c02d6e7a143cd8072))
+
+### ♻️ Code Refactoring
+
+* **api:** improve request header handling in HttpClient ([73247ee](https://github.com/Lotso-trading/dashboard/commit/73247eeb239efd001d7a3d4f9eebf13707d5e824))
+* **websocket:** update unauthorizedHandler type to allow undefined ([74a2b28](https://github.com/Lotso-trading/dashboard/commit/74a2b28f4f00320b16346e68ff87e19febb72164))
+
+### 📦 Dependencies
+
+* **deps:** update biome schema version to 2.6.11 ([2f5887b](https://github.com/Lotso-trading/dashboard/commit/2f5887bfafc931a5f12ca26aff8f30c7530b4a05))
+* **deps:** update version and build number in deno.json ([7c3969d](https://github.com/Lotso-trading/dashboard/commit/7c3969dbef26add316b76f458a01e6a774adc42b))
+* **deps:** update vue and pinia versions in deno.json ([a9d3555](https://github.com/Lotso-trading/dashboard/commit/a9d3555b5e7e8f1107cf57a176db977f888cd9a3))
+
 ## [1.2.0](https://github.com/Lotso-trading/dashboard/compare/v1.1.0...v1.2.0) (2026-12-11)
 
 ### ✨ Features
