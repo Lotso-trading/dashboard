@@ -1,10 +1,10 @@
 {
     "name": "@lotso-trading/dashboard",
-    "version": "BETA",
+    "version": "1.4.2",
     "build": "1",
     "exports": "./src/main.ts",
     "imports": {
-        "@lotso-trading/shared": "npm:@lotso-trading/shared@1.2.1",
+        "@lotso-trading/shared": "npm:@lotso-trading/shared@1.2.1-develop.1",
         "vue": "npm:vue@^3.5.48",
         "pinia": "npm:pinia@^4.1.1",
         "lucide-vue-next": "npm:lucide-vue-next@^1.0.0",
