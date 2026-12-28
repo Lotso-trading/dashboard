@@ -1,3 +1,9 @@
+## [1.4.2](https://github.com/Lotso-trading/dashboard/compare/v1.4.1...v1.4.2) (2026-12-28)
+
+### 🐛 Bug Fixes
+
+* **security:** upgrade Alpine OS packages in runtime image ([da0f872](https://github.com/Lotso-trading/dashboard/commit/da0f8728164e74c92689dac907a534d6fdf329e9))
+
 ## [1.4.1](https://github.com/Lotso-trading/dashboard/compare/v1.4.0...v1.4.1) (2026-12-28)
 
 ### 🐛 Bug Fixes
