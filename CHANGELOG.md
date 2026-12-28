@@ -1,3 +1,9 @@
+## [1.4.1](https://github.com/Lotso-trading/dashboard/compare/v1.4.0...v1.4.1) (2026-12-28)
+
+### 🐛 Bug Fixes
+
+* **security:** switch to nginx-unprivileged on port 8080 and prepare central deploy ([c487c07](https://github.com/Lotso-trading/dashboard/commit/c487c07763aa248a76bccdbd244eb6148b887345))
+
 ## [1.4.0](https://github.com/Lotso-trading/dashboard/compare/v1.3.0...v1.4.0) (2026-12-20)
 
 ### ✨ Features
