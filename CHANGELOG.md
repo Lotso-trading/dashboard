@@ -1,3 +1,9 @@
+## [1.5.0](https://github.com/Lotso-trading/dashboard/compare/v1.4.2...v1.5.0) (2026-12-30)
+
+### ✨ Features
+
+* **dashboard:** release develop into main (telemetry card, period stats & risk/target forms) ([#9](https://github.com/Lotso-trading/dashboard/issues/9)) ([448f351](https://github.com/Lotso-trading/dashboard/commit/448f3514dbdf4925777f464968f1eaad21c9334c))
+
 ## [1.4.2](https://github.com/Lotso-trading/dashboard/compare/v1.4.1...v1.4.2) (2026-12-28)
 
 ### 🐛 Bug Fixes
