@@ -5,8 +5,9 @@ import {
     simulateOrderDecision,
 } from "@lotso-trading/shared";
 import { storeToRefs } from "pinia";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useConfigStore } from "../stores/use-config.store.ts";
+import { useMetricsStore } from "../stores/use-metrics.store.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
 import { formatCurrency } from "../utils/formatters.ts";
 import { formatSimulationStepLabel, toFiniteNumberOr } from "../utils/risk-form.ts";
@@ -25,7 +26,10 @@ const props = defineProps<{
 
 const targetsStore = useTargetsStore();
 const configStore = useConfigStore();
+const metricsStore = useMetricsStore();
 const { simulatorState } = storeToRefs(configStore);
+const simConsecutiveWins = ref<number>(metricsStore.metrics.consecutiveWins ?? 0);
+const simConsecutiveLosses = ref<number>(metricsStore.metrics.consecutiveLosses ?? 0);
 
 const selectedTarget = computed(() => {
     if (simulatorState.value.selectedTargetId === "GENERIC") return null;
@@ -68,6 +72,8 @@ const simulation = computed(() => {
         openPositionsCount: props.openPositionsCount,
         hasExistingPositionOnMarket:
             toFiniteNumberOr(simulatorState.value.currentMarketExposure, 0) > 0,
+        consecutiveWins: Math.max(0, Math.round(toFiniteNumberOr(simConsecutiveWins.value, 0))),
+        consecutiveLosses: Math.max(0, Math.round(toFiniteNumberOr(simConsecutiveLosses.value, 0))),
     });
 });
 
@@ -204,6 +210,26 @@ const protectedShortfall = computed(
               type="number"
               min="0"
               step="any"
+              class="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-900 dark:text-slate-100"
+            />
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-500 mb-0.5">Série gains (wins)</label>
+            <input
+              v-model.number="simConsecutiveWins"
+              type="number"
+              min="0"
+              step="1"
+              class="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-900 dark:text-slate-100"
+            />
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-500 mb-0.5">Série pertes (losses)</label>
+            <input
+              v-model.number="simConsecutiveLosses"
+              type="number"
+              min="0"
+              step="1"
               class="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-900 dark:text-slate-100"
             />
           </div>

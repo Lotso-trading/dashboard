@@ -1,12 +1,21 @@
 <script setup lang="ts">
 import type { TargetTrader } from "@lotso-trading/shared";
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { usePermissions } from "../composables/use-permissions.ts";
 import { useConfigStore } from "../stores/use-config.store.ts";
 import { useTargetsStore } from "../stores/use-targets.store.ts";
 import { useToastsStore } from "../stores/use-toasts.store.ts";
-import { formatCurrency, formatSignedCurrency, truncateAddress } from "../utils/formatters.ts";
-import type { TargetSortField } from "../utils/targets-sort.ts";
+import {
+    formatCurrency,
+    formatSignedCurrency,
+    formatSignedPercent,
+    truncateAddress,
+} from "../utils/formatters.ts";
+import {
+    computePnlBarWidthPercent,
+    type TargetSortField,
+    type TargetsPeriodFilter,
+} from "../utils/targets-sort.ts";
 import TargetFormModal from "./TargetFormModal.vue";
 import ActionLockWrapper from "./ui/ActionLockWrapper.vue";
 import AppBadge, { type BadgeVariant } from "./ui/AppBadge.vue";
@@ -50,6 +59,68 @@ const viewOptions = [
     { value: "TABLE" as const, label: "Liste", icon: "list" as const },
 ];
 
+const periodFilterOptions = [
+    { value: "ALL" as TargetsPeriodFilter, label: "Tout", icon: "globe" as const },
+    { value: "day" as TargetsPeriodFilter, label: "Par jour", icon: "calendar" as const },
+    {
+        value: "week" as TargetsPeriodFilter,
+        label: "Par semaine",
+        icon: "calendar-range" as const,
+    },
+    { value: "month" as TargetsPeriodFilter, label: "Par mois", icon: "bar-chart" as const },
+    { value: "year" as TargetsPeriodFilter, label: "Par an", icon: "landmark" as const },
+];
+
+const periodShortLabel = computed(() => {
+    switch (targetsStore.periodFilter) {
+        case "day":
+            return "Jour";
+        case "week":
+            return "Semaine";
+        case "month":
+            return "Mois";
+        case "year":
+            return "An";
+        default:
+            return "Cumulé";
+    }
+});
+
+const currentPeriodButtonLabel = computed(() => {
+    switch (targetsStore.periodFilter) {
+        case "day":
+            return "Aujourd'hui";
+        case "week":
+            return "Cette semaine";
+        case "month":
+            return "Ce mois";
+        case "year":
+            return "Cette année";
+        default:
+            return "En cours";
+    }
+});
+
+function getTargetPnl(targetId: string): number {
+    return targetsStore.targetsPerformance.get(targetId)?.realizedPnl ?? 0;
+}
+
+function getPnlBarWidth(targetId: string): number {
+    return computePnlBarWidthPercent(getTargetPnl(targetId), targetsStore.maxAbsRealizedPnl);
+}
+
+function handlePeriodSelectChange(event: Event): void {
+    const select = event.target as HTMLSelectElement | null;
+    if (!select?.value) return;
+    void targetsStore.selectPeriodKey(select.value);
+}
+
+onMounted(() => {
+    if (targetsStore.periodFilter !== "ALL") {
+        void targetsStore.fetchPeriodStats();
+    }
+});
+
 const sortOptions: { value: TargetSortField; label: string }[] = [
     { value: "realizedPnl", label: "Gain Net" },
     { value: "winRate", label: "% Victoire" },
@@ -70,6 +141,66 @@ function getNotifSummaryBadge(target: TargetTrader): { label: string; variant: B
         return { label: "Notifs Discord", variant: "indigo" };
     }
     return { label: "Notifs OFF", variant: "neutral" };
+}
+
+function isTargetCircuitBreakerOpen(target: TargetTrader): boolean {
+    const now = Date.now();
+    const live = target.circuitBreaker?.live;
+    const dry = target.circuitBreaker?.dryRun;
+    return Boolean(
+        (live?.isOpen && (!live.openUntil || live.openUntil > now)) ||
+            (dry?.isOpen && (!dry.openUntil || dry.openUntil > now))
+    );
+}
+
+function getScoreBadgeVariant(target: TargetTrader): BadgeVariant {
+    const verdict = target.scoring?.verdict;
+    if (verdict === "PASS") return "success";
+    if (verdict === "WARN") return "warning";
+    if (verdict === "FAIL") return "danger";
+    return "neutral";
+}
+
+function formatScoringTooltip(target: TargetTrader): string {
+    const s = target.scoring;
+    if (!s) return "Score non encore calculé";
+    return `Score ${s.score}/100 (${s.verdict}) · WR ${s.winRatePercent.toFixed(1)}% · PF ${s.profitFactor.toFixed(2)} · DD ${s.maxDrawdownPercent.toFixed(1)}% · Régularité ${s.consistencyPercent.toFixed(0)}% · ${s.tradesAnalyzed} trades`;
+}
+
+async function handleEvaluateAllScores(): Promise<void> {
+    if (!permissions.requireAction("recalculer les scores des baleines")) return;
+    try {
+        const updated = await targetsStore.evaluateAllScores();
+        toastsStore.pushToast({
+            tone: "success",
+            title: "Scores recalculés",
+            message: `${updated.length} baleine(s) analysée(s) et mise(s) à jour.`,
+        });
+    } catch (err: unknown) {
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Échec du recalcul des scores",
+            message: err instanceof Error ? err.message : "Erreur inconnue.",
+        });
+    }
+}
+
+async function handleResetCircuitBreaker(target: TargetTrader): Promise<void> {
+    if (!permissions.requireAction(`réarmer le circuit breaker de ${target.alias}`)) return;
+    try {
+        await targetsStore.resetTargetCircuitBreaker(target.id);
+        toastsStore.pushToast({
+            tone: "success",
+            title: "Circuit breaker réarmé",
+            message: `La cible « ${target.alias} » est de nouveau active pour les signaux entrants.`,
+        });
+    } catch (err: unknown) {
+        toastsStore.pushToast({
+            tone: "error",
+            title: "Échec du réarmement",
+            message: err instanceof Error ? err.message : "Erreur inconnue.",
+        });
+    }
 }
 
 function toggleSort(field: string): void {
@@ -211,6 +342,14 @@ async function confirmDeleteTarget(): Promise<void> {
           <AppBadge variant="brand" size="xs">
             {{ targetsStore.targets.length }} traquées
           </AppBadge>
+          <AppBadge
+            v-if="targetsStore.periodFilter !== 'ALL' && targetsStore.activePeriodStats"
+            variant="info"
+            size="xs"
+            icon="calendar"
+          >
+            {{ targetsStore.activePeriodStats.periodLabel }}
+          </AppBadge>
         </div>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
           Surveillance silencieuse des portefeuilles cibles et réplication paramétrable par baleine
@@ -251,6 +390,26 @@ async function confirmDeleteTarget(): Promise<void> {
 
         <ActionLockWrapper
           :locked="!canOperate"
+          action-label="recalculer les scores des baleines"
+          badge-position="corner"
+        >
+          <button
+            type="button"
+            @click="handleEvaluateAllScores"
+            :disabled="!canOperate || targetsStore.isEvaluatingScores"
+            class="px-3 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 disabled:opacity-50 disabled:cursor-not-allowed text-indigo-700 dark:text-indigo-300 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+          >
+            <AppIcon
+              name="refresh-cw"
+              :size="13"
+              :class="{ 'animate-spin': targetsStore.isEvaluatingScores }"
+            />
+            <span>Recalculer les scores</span>
+          </button>
+        </ActionLockWrapper>
+
+        <ActionLockWrapper
+          :locked="!canOperate"
           action-label="ajouter une baleine"
           badge-position="corner"
         >
@@ -267,8 +426,174 @@ async function confirmDeleteTarget(): Promise<void> {
       </div>
     </div>
 
+    <!-- Barre de filtres temporels & résumé des gains de la période -->
+    <div
+      class="px-4 sm:px-6 py-3 border-b border-slate-200 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#0B0E14]/50 space-y-2.5"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <div class="max-w-full overflow-x-auto">
+          <AppSegmentedFilter
+            :model-value="targetsStore.periodFilter"
+            :options="periodFilterOptions"
+            size="xs"
+            @update:model-value="(val) => targetsStore.setPeriodFilter(val)"
+          />
+        </div>
+
+        <div
+          v-if="targetsStore.periodFilter !== 'ALL'"
+          class="flex flex-wrap items-center gap-1.5 text-xs"
+        >
+          <button
+            type="button"
+            @click="targetsStore.stepPeriod(-1)"
+            :disabled="!targetsStore.activePeriodStats || targetsStore.isPeriodStatsLoading"
+            aria-label="Période précédente"
+            title="Période précédente"
+            class="p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition"
+          >
+            <AppIcon name="chevron-left" :size="14" />
+          </button>
+
+          <select
+            :value="targetsStore.activePeriodStats?.periodKey ?? ''"
+            :disabled="!targetsStore.activePeriodStats || targetsStore.isPeriodStatsLoading"
+            @change="handlePeriodSelectChange"
+            aria-label="Sélectionner une période"
+            class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-rose-500 cursor-pointer max-w-[260px]"
+          >
+            <option
+              v-for="p in targetsStore.activePeriodStats?.availablePeriods ?? []"
+              :key="p.periodKey"
+              :value="p.periodKey"
+            >
+              {{ p.periodLabel }} ({{ formatSignedCurrency(p.netPnlUsdc) }})
+            </option>
+          </select>
+
+          <button
+            type="button"
+            @click="targetsStore.stepPeriod(1)"
+            :disabled="
+              !targetsStore.activePeriodStats ||
+              targetsStore.isAtCurrentPeriod ||
+              targetsStore.isPeriodStatsLoading
+            "
+            aria-label="Période suivante"
+            title="Période suivante"
+            class="p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition"
+          >
+            <AppIcon name="chevron-right" :size="14" />
+          </button>
+
+          <button
+            v-if="targetsStore.activePeriodStats && !targetsStore.isAtCurrentPeriod"
+            type="button"
+            @click="targetsStore.goToCurrentPeriod()"
+            :disabled="targetsStore.isPeriodStatsLoading"
+            class="px-2.5 py-1.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold cursor-pointer transition whitespace-nowrap"
+          >
+            {{ currentPeriodButtonLabel }}
+          </button>
+
+          <AppIcon
+            v-if="targetsStore.isPeriodStatsLoading"
+            name="refresh-cw"
+            :size="13"
+            class="animate-spin text-slate-400 ml-1"
+          />
+        </div>
+      </div>
+
+      <!-- Bandeau récapitulatif des gains sur la période sélectionnée -->
+      <div
+        v-if="targetsStore.periodFilter !== 'ALL' && targetsStore.activePeriodStats"
+        class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-mono text-slate-600 dark:text-slate-300 pt-1.5 border-t border-slate-200/70 dark:border-slate-800/60"
+      >
+        <div class="inline-flex items-center gap-1.5">
+          <span class="font-sans text-slate-500 dark:text-slate-400">PnL {{ periodShortLabel }} :</span>
+          <span
+            class="font-bold text-xs"
+            :class="
+              targetsStore.activePeriodStats.totals.netPnlUsdc >= 0
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-rose-600 dark:text-rose-400'
+            "
+          >
+            {{ formatSignedCurrency(targetsStore.activePeriodStats.totals.netPnlUsdc) }}
+          </span>
+          <AppBadge
+            v-if="targetsStore.activePeriodStats.totals.totalInvestedUsdc > 0"
+            :variant="targetsStore.activePeriodStats.totals.netPnlUsdc >= 0 ? 'success' : 'danger'"
+            size="xs"
+          >
+            {{ formatSignedPercent(targetsStore.activePeriodStats.totals.roiPercent) }}
+          </AppBadge>
+        </div>
+
+        <div class="inline-flex items-center gap-1.5">
+          <span class="font-sans text-slate-500 dark:text-slate-400">W / L :</span>
+          <span class="text-emerald-600 dark:text-emerald-400 font-semibold">
+            {{ targetsStore.activePeriodStats.totals.wins }}W
+          </span>
+          <span class="text-slate-400">-</span>
+          <span class="text-rose-600 dark:text-rose-400 font-semibold">
+            {{ targetsStore.activePeriodStats.totals.losses }}L
+          </span>
+          <span class="text-slate-400">
+            ({{ targetsStore.activePeriodStats.totals.winRatePercent.toFixed(1) }}%)
+          </span>
+        </div>
+
+        <div class="inline-flex items-center gap-1.5">
+          <span class="font-sans text-slate-500 dark:text-slate-400">Volume :</span>
+          <span class="font-semibold text-slate-800 dark:text-slate-100">
+            {{ formatCurrency(targetsStore.activePeriodStats.totals.volumeUsdc, 0) }}
+          </span>
+          <span class="text-slate-400">
+            ({{ targetsStore.activePeriodStats.totals.trades }} tr.)
+          </span>
+        </div>
+
+        <div
+          v-if="targetsStore.bestTargetForCurrentFilter"
+          class="inline-flex items-center gap-1.5 sm:ml-auto"
+        >
+          <AppIcon name="trophy" :size="12" class="text-amber-500" />
+          <span class="font-sans text-slate-500 dark:text-slate-400">Top :</span>
+          <span class="font-sans font-semibold text-slate-800 dark:text-white">
+            {{ targetsStore.bestTargetForCurrentFilter.target.alias }}
+          </span>
+          <span class="font-bold text-emerald-600 dark:text-emerald-400">
+            {{ formatSignedCurrency(targetsStore.bestTargetForCurrentFilter.stats.realizedPnl) }}
+          </span>
+        </div>
+      </div>
+
+      <div
+        v-if="targetsStore.periodStatsError"
+        class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300"
+      >
+        <span class="inline-flex items-center gap-1.5">
+          <AppIcon name="alert-triangle" :size="13" />
+          <span>{{ targetsStore.periodStatsError }}</span>
+        </span>
+        <button
+          type="button"
+          @click="targetsStore.fetchPeriodStats()"
+          class="px-2 py-0.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-semibold text-[10px] cursor-pointer"
+        >
+          Réessayer
+        </button>
+      </div>
+    </div>
+
     <!-- VUE CARTES -->
-    <div v-if="targetsStore.viewMode === 'CARDS'" class="p-4 sm:p-6">
+    <div
+      v-if="targetsStore.viewMode === 'CARDS'"
+      class="p-4 sm:p-6 transition-opacity"
+      :class="{ 'opacity-60': targetsStore.isPeriodStatsLoading }"
+    >
       <div
         v-if="targetsStore.paginatedTargets.length > 0"
         class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3.5 sm:gap-4"
@@ -409,6 +734,57 @@ async function confirmDeleteTarget(): Promise<void> {
             >
               {{ (targetsStore.targetsPerformance.get(target.id)?.winRate ?? 0).toFixed(0) }}% W
             </AppBadge>
+            <AppBadge
+              v-if="target.scoring"
+              :variant="getScoreBadgeVariant(target)"
+              size="xs"
+              rounded="md"
+              :title="formatScoringTooltip(target)"
+            >
+              Score {{ target.scoring.score }}/100 · {{ target.scoring.verdict }}
+            </AppBadge>
+            <AppBadge
+              v-if="target.autoScoringExcluded"
+              variant="info"
+              size="xs"
+              rounded="md"
+              icon="shield"
+              title="Exclue de la désactivation automatique par score"
+            >
+              Protégée
+            </AppBadge>
+            <AppBadge
+              v-if="isTargetCircuitBreakerOpen(target)"
+              variant="danger"
+              size="xs"
+              rounded="md"
+              icon="shield-alert"
+            >
+              Circuit ouvert
+            </AppBadge>
+          </div>
+
+          <div
+            v-if="isTargetCircuitBreakerOpen(target)"
+            class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300"
+          >
+            <span class="truncate">
+              Circuit breaker déclenché
+            </span>
+            <ActionLockWrapper
+              :locked="!canOperate"
+              action-label="réarmer le circuit breaker"
+              badge-position="none"
+            >
+              <button
+                type="button"
+                @click="handleResetCircuitBreaker(target)"
+                :disabled="!canOperate || targetsStore.resettingCircuitBreakerId === target.id"
+                class="px-2 py-0.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-semibold text-[10px] cursor-pointer disabled:opacity-50"
+              >
+                {{ targetsStore.resettingCircuitBreakerId === target.id ? "..." : "Réarmer" }}
+              </button>
+            </ActionLockWrapper>
           </div>
 
           <!-- Switch rapide Simulation locale ON/OFF -->
@@ -477,6 +853,41 @@ async function confirmDeleteTarget(): Promise<void> {
             </div>
           </div>
 
+          <!-- Barre visuelle comparative de gain / perte -->
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-[10px] text-slate-400">
+              <span>
+                {{
+                  getTargetPnl(target.id) > 0
+                    ? `Gain net (${periodShortLabel})`
+                    : getTargetPnl(target.id) < 0
+                      ? `Perte nette (${periodShortLabel})`
+                      : `Neutre (${periodShortLabel})`
+                }}
+              </span>
+              <span
+                class="font-mono font-semibold"
+                :class="
+                  getTargetPnl(target.id) > 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : getTargetPnl(target.id) < 0
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-400'
+                "
+              >
+                {{ formatSignedCurrency(getTargetPnl(target.id)) }}
+              </span>
+            </div>
+            <div class="w-full h-1.5 bg-slate-200/80 dark:bg-slate-800 rounded-full overflow-hidden">
+              <div
+                v-if="getPnlBarWidth(target.id) > 0"
+                class="h-full rounded-full transition-all duration-300"
+                :class="getTargetPnl(target.id) >= 0 ? 'bg-emerald-500' : 'bg-rose-500'"
+                :style="{ width: `${getPnlBarWidth(target.id)}%` }"
+              />
+            </div>
+          </div>
+
           <!-- Actions carte -->
           <div
             class="pt-2 flex items-center justify-between text-xs border-t border-slate-100 dark:border-white/[0.04]"
@@ -538,7 +949,11 @@ async function confirmDeleteTarget(): Promise<void> {
     </div>
 
     <!-- VUE TABLEAU -->
-    <div v-else class="overflow-x-auto">
+    <div
+      v-else
+      class="overflow-x-auto transition-opacity"
+      :class="{ 'opacity-60': targetsStore.isPeriodStatsLoading }"
+    >
       <table class="w-full text-left border-collapse text-xs">
         <thead>
           <tr
@@ -668,6 +1083,23 @@ async function confirmDeleteTarget(): Promise<void> {
                 <AppBadge :variant="getNotifSummaryBadge(target).variant" size="xs" rounded="md">
                   {{ getNotifSummaryBadge(target).label }}
                 </AppBadge>
+                <AppBadge
+                  v-if="target.scoring"
+                  :variant="getScoreBadgeVariant(target)"
+                  size="xs"
+                  rounded="md"
+                  :title="formatScoringTooltip(target)"
+                >
+                  Score {{ target.scoring.score }}/100
+                </AppBadge>
+                <AppBadge
+                  v-if="isTargetCircuitBreakerOpen(target)"
+                  variant="danger"
+                  size="xs"
+                  rounded="md"
+                >
+                  Circuit ouvert
+                </AppBadge>
               </div>
             </td>
 
@@ -712,11 +1144,37 @@ async function confirmDeleteTarget(): Promise<void> {
                   : 'text-rose-600 dark:text-rose-400'
               "
             >
-              {{ formatSignedCurrency(targetsStore.targetsPerformance.get(target.id)?.realizedPnl) }}
+              <div class="flex flex-col gap-1 min-w-[96px]">
+                <span>{{ formatSignedCurrency(targetsStore.targetsPerformance.get(target.id)?.realizedPnl) }}</span>
+                <div class="w-24 h-1.5 bg-slate-200/80 dark:bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    v-if="getPnlBarWidth(target.id) > 0"
+                    class="h-full rounded-full transition-all duration-300"
+                    :class="getTargetPnl(target.id) >= 0 ? 'bg-emerald-500' : 'bg-rose-500'"
+                    :style="{ width: `${getPnlBarWidth(target.id)}%` }"
+                  />
+                </div>
+              </div>
             </td>
 
             <td class="py-3 px-4 sm:px-6 text-right whitespace-nowrap">
               <div class="inline-flex items-center justify-end gap-1">
+                <ActionLockWrapper
+                  v-if="isTargetCircuitBreakerOpen(target)"
+                  :locked="!canOperate"
+                  action-label="réarmer le circuit breaker"
+                  badge-position="none"
+                >
+                  <button
+                    type="button"
+                    @click="handleResetCircuitBreaker(target)"
+                    :disabled="!canOperate || targetsStore.resettingCircuitBreakerId === target.id"
+                    class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-[10px] font-semibold transition cursor-pointer disabled:opacity-50"
+                    title="Réarmer le circuit breaker"
+                  >
+                    Réarmer
+                  </button>
+                </ActionLockWrapper>
                 <ActionLockWrapper
                   :locked="!canOperate"
                   action-label="modifier cette cible"

@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import {
     DEFAULT_RISK_CONFIG,
+    DEFAULT_WHALE_SCORING_CONFIG,
     type MinTradeBehavior,
+    type OrderExecutionType,
     type RiskConfig,
     type SellExitStrategy,
+    type SizeMultiplierTier,
     type SizingMode,
     validateRiskConfigCoherence,
 } from "@lotso-trading/shared";
@@ -69,7 +72,26 @@ const sizingMode = ref<SizingMode>(DEFAULT_RISK_CONFIG.sizingMode);
 const balancePercentDisplay = ref<number>(3); // en % (ex: 3 = 3%, 0.5 = 0.5%)
 const fixedTradeAmount = ref<number>(DEFAULT_RISK_CONFIG.fixedTradeAmountUsdc);
 const whaleProportionPercent = ref<number>(DEFAULT_RISK_CONFIG.whaleProportionPercent);
+const adaptiveMinDisplay = ref<number>(DEFAULT_RISK_CONFIG.adaptiveMinPercent ?? 5);
+const adaptiveMaxDisplay = ref<number>(DEFAULT_RISK_CONFIG.adaptiveMaxPercent ?? 20);
+const adaptiveThresholdUsdc = ref<number>(DEFAULT_RISK_CONFIG.adaptiveThresholdUsdc ?? 250);
+const sizeTiers = ref<SizeMultiplierTier[]>([]);
+const dynamicSizingEnabled = ref<boolean>(DEFAULT_RISK_CONFIG.dynamicSizingEnabled ?? false);
+const dynamicMinMultiplier = ref<number>(DEFAULT_RISK_CONFIG.dynamicMinMultiplier ?? 0.4);
+const dynamicMaxMultiplier = ref<number>(DEFAULT_RISK_CONFIG.dynamicMaxMultiplier ?? 1.5);
+const lossReductionPercent = ref<number>(DEFAULT_RISK_CONFIG.lossReductionPercent ?? 20);
+const lossGraceCount = ref<number>(DEFAULT_RISK_CONFIG.lossGraceCount ?? 2);
+const winBoostPercent = ref<number>(DEFAULT_RISK_CONFIG.winBoostPercent ?? 10);
+const winGraceCount = ref<number>(DEFAULT_RISK_CONFIG.winGraceCount ?? 3);
+const maxWinBoostSteps = ref<number>(DEFAULT_RISK_CONFIG.maxWinBoostSteps ?? 5);
 const maxSlippage = ref<number>(DEFAULT_RISK_CONFIG.maxSlippagePercent);
+const maxNegativeSlippagePercent = ref<number>(DEFAULT_RISK_CONFIG.maxNegativeSlippagePercent ?? 5);
+const maxResolutionDays = ref<number>(DEFAULT_RISK_CONFIG.maxResolutionDays ?? 0);
+const maxSignalAgeSeconds = ref<number>(DEFAULT_RISK_CONFIG.maxSignalAgeSeconds ?? 0);
+const maxSpreadPoints = ref<number>(DEFAULT_RISK_CONFIG.maxSpreadPoints ?? 0);
+const minOrderbookLiquidityPercent = ref<number>(
+    DEFAULT_RISK_CONFIG.minOrderbookLiquidityPercent ?? 0
+);
 const rejectWhenOrderbookUnavailable = ref<boolean>(
     DEFAULT_RISK_CONFIG.rejectWhenOrderbookUnavailable
 );
@@ -84,12 +106,45 @@ const buyCooldownSeconds = ref<number>(DEFAULT_RISK_CONFIG.buyCooldownSeconds);
 const maxOpenPositions = ref<number>(DEFAULT_RISK_CONFIG.maxOpenPositions);
 const maxDailyLossUsdc = ref<number>(DEFAULT_RISK_CONFIG.maxDailyLossUsdc);
 const allowMarketAccumulation = ref<boolean>(DEFAULT_RISK_CONFIG.allowMarketAccumulation);
+const allowExitsWhilePaused = ref<boolean>(DEFAULT_RISK_CONFIG.allowExitsWhilePaused ?? true);
 const minPrice = ref<number>(DEFAULT_RISK_CONFIG.minPrice);
 const maxPrice = ref<number>(DEFAULT_RISK_CONFIG.maxPrice);
 const copySellOrders = ref<boolean>(DEFAULT_RISK_CONFIG.copySellOrders);
 const sellExitStrategy = ref<SellExitStrategy>(DEFAULT_RISK_CONFIG.sellExitStrategy);
 const sellExitPercent = ref<number>(DEFAULT_RISK_CONFIG.sellExitPercent);
 const autoRedeemEnabled = ref<boolean>(DEFAULT_RISK_CONFIG.autoRedeemEnabled);
+const hybridClobSellEnabled = ref<boolean>(DEFAULT_RISK_CONFIG.hybridClobSellEnabled ?? true);
+const hybridClobSellMinPrice = ref<number>(DEFAULT_RISK_CONFIG.hybridClobSellMinPrice ?? 0.99);
+const expiredPositionReleaseMinutes = ref<number>(
+    DEFAULT_RISK_CONFIG.expiredPositionReleaseMinutes ?? 60
+);
+const orderExecutionType = ref<OrderExecutionType>(DEFAULT_RISK_CONFIG.orderExecutionType ?? "FAK");
+const makerPostOnly = ref<boolean>(DEFAULT_RISK_CONFIG.makerPostOnly ?? true);
+const makerPriceOffsetTicks = ref<number>(DEFAULT_RISK_CONFIG.makerPriceOffsetTicks ?? 0);
+const makerRestTimeoutSeconds = ref<number>(DEFAULT_RISK_CONFIG.makerRestTimeoutSeconds ?? 30);
+const takeProfitPercent = ref<number>(DEFAULT_RISK_CONFIG.takeProfitPercent ?? 0);
+const stopLossPercent = ref<number>(DEFAULT_RISK_CONFIG.stopLossPercent ?? 0);
+const trailingStopPercent = ref<number>(DEFAULT_RISK_CONFIG.trailingStopPercent ?? 0);
+const maxHoldHours = ref<number>(DEFAULT_RISK_CONFIG.maxHoldHours ?? 0);
+const maxConsecutiveTargetFailures = ref<number>(
+    DEFAULT_RISK_CONFIG.maxConsecutiveTargetFailures ?? 3
+);
+const targetFailureCooldownMinutes = ref<number>(
+    DEFAULT_RISK_CONFIG.targetFailureCooldownMinutes ?? 30
+);
+const whaleScoringEnabled = ref<boolean>(DEFAULT_WHALE_SCORING_CONFIG.enabled);
+const scoringIntervalMinutes = ref<number>(DEFAULT_WHALE_SCORING_CONFIG.evaluationIntervalMinutes);
+const scoringLookbackDays = ref<number>(DEFAULT_WHALE_SCORING_CONFIG.lookbackDays);
+const scoringMinTrades = ref<number>(DEFAULT_WHALE_SCORING_CONFIG.minTrades);
+const scoringMinWinRatePercent = ref<number>(DEFAULT_WHALE_SCORING_CONFIG.minWinRatePercent);
+const scoringMinProfitFactor = ref<number>(DEFAULT_WHALE_SCORING_CONFIG.minProfitFactor);
+const scoringMaxDrawdownPercent = ref<number>(DEFAULT_WHALE_SCORING_CONFIG.maxDrawdownPercent);
+const scoringMinConsistencyPercent = ref<number>(
+    DEFAULT_WHALE_SCORING_CONFIG.minConsistencyPercent
+);
+const autoDisableUnderperforming = ref<boolean>(
+    DEFAULT_WHALE_SCORING_CONFIG.autoDisableUnderperforming
+);
 const useAllocatedCap = ref<boolean>(false);
 const maxAllocatedCapital = ref<number>(0);
 const profitReinvestmentPercent = ref<number>(DEFAULT_RISK_CONFIG.profitReinvestmentPercent);
@@ -109,7 +164,30 @@ function syncFormFromStore(): void {
     balancePercentDisplay.value = Math.round((cfg.balancePercentPerTrade ?? 0.03) * 1000) / 10;
     fixedTradeAmount.value = Number(cfg.fixedTradeAmountUsdc ?? 10.0);
     whaleProportionPercent.value = Number(cfg.whaleProportionPercent ?? 10.0);
+    adaptiveMinDisplay.value = Number(cfg.adaptiveMinPercent ?? 5.0);
+    adaptiveMaxDisplay.value = Number(cfg.adaptiveMaxPercent ?? 20.0);
+    adaptiveThresholdUsdc.value = Number(cfg.adaptiveThresholdUsdc ?? 250.0);
+    sizeTiers.value = Array.isArray(cfg.sizeTiers)
+        ? cfg.sizeTiers.map((t) => ({
+              minUsdc: Number(t.minUsdc),
+              maxUsdc: t.maxUsdc === null ? null : Number(t.maxUsdc),
+              multiplier: Number(t.multiplier),
+          }))
+        : [];
+    dynamicSizingEnabled.value = Boolean(cfg.dynamicSizingEnabled ?? false);
+    dynamicMinMultiplier.value = Number(cfg.dynamicMinMultiplier ?? 0.4);
+    dynamicMaxMultiplier.value = Number(cfg.dynamicMaxMultiplier ?? 1.5);
+    lossReductionPercent.value = Number(cfg.lossReductionPercent ?? 20);
+    lossGraceCount.value = Number(cfg.lossGraceCount ?? 2);
+    winBoostPercent.value = Number(cfg.winBoostPercent ?? 10);
+    winGraceCount.value = Number(cfg.winGraceCount ?? 3);
+    maxWinBoostSteps.value = Number(cfg.maxWinBoostSteps ?? 5);
     maxSlippage.value = Number(cfg.maxSlippagePercent ?? 2.0);
+    maxNegativeSlippagePercent.value = Number(cfg.maxNegativeSlippagePercent ?? 5.0);
+    maxResolutionDays.value = Number(cfg.maxResolutionDays ?? 0);
+    maxSignalAgeSeconds.value = Number(cfg.maxSignalAgeSeconds ?? 0);
+    maxSpreadPoints.value = Number(cfg.maxSpreadPoints ?? 0);
+    minOrderbookLiquidityPercent.value = Number(cfg.minOrderbookLiquidityPercent ?? 0);
     rejectWhenOrderbookUnavailable.value = Boolean(cfg.rejectWhenOrderbookUnavailable ?? false);
     maxCap.value = Number(cfg.maxCapPerTradeUsdc ?? 50.0);
     maxExposureMarket.value = Number(cfg.maxExposurePerMarketUsdc ?? 150.0);
@@ -122,12 +200,36 @@ function syncFormFromStore(): void {
     maxOpenPositions.value = Number(cfg.maxOpenPositions ?? 0);
     maxDailyLossUsdc.value = Number(cfg.maxDailyLossUsdc ?? 0);
     allowMarketAccumulation.value = Boolean(cfg.allowMarketAccumulation ?? true);
+    allowExitsWhilePaused.value = Boolean(cfg.allowExitsWhilePaused ?? true);
     minPrice.value = Number(cfg.minPrice ?? 0.05);
     maxPrice.value = Number(cfg.maxPrice ?? 0.9);
     copySellOrders.value = Boolean(cfg.copySellOrders ?? true);
     sellExitStrategy.value = cfg.sellExitStrategy ?? "FULL_EXIT";
     sellExitPercent.value = Number(cfg.sellExitPercent ?? 100);
     autoRedeemEnabled.value = Boolean(cfg.autoRedeemEnabled ?? true);
+    hybridClobSellEnabled.value = Boolean(cfg.hybridClobSellEnabled ?? true);
+    hybridClobSellMinPrice.value = Number(cfg.hybridClobSellMinPrice ?? 0.99);
+    expiredPositionReleaseMinutes.value = Number(cfg.expiredPositionReleaseMinutes ?? 60);
+    orderExecutionType.value = cfg.orderExecutionType ?? "FAK";
+    makerPostOnly.value = Boolean(cfg.makerPostOnly ?? true);
+    makerPriceOffsetTicks.value = Number(cfg.makerPriceOffsetTicks ?? 0);
+    makerRestTimeoutSeconds.value = Number(cfg.makerRestTimeoutSeconds ?? 30);
+    takeProfitPercent.value = Number(cfg.takeProfitPercent ?? 0);
+    stopLossPercent.value = Number(cfg.stopLossPercent ?? 0);
+    trailingStopPercent.value = Number(cfg.trailingStopPercent ?? 0);
+    maxHoldHours.value = Number(cfg.maxHoldHours ?? 0);
+    maxConsecutiveTargetFailures.value = Number(cfg.maxConsecutiveTargetFailures ?? 3);
+    targetFailureCooldownMinutes.value = Number(cfg.targetFailureCooldownMinutes ?? 30);
+    const sc = cfg.whaleScoringConfig ?? DEFAULT_WHALE_SCORING_CONFIG;
+    whaleScoringEnabled.value = Boolean(sc.enabled);
+    scoringIntervalMinutes.value = Number(sc.evaluationIntervalMinutes);
+    scoringLookbackDays.value = Number(sc.lookbackDays);
+    scoringMinTrades.value = Number(sc.minTrades);
+    scoringMinWinRatePercent.value = Number(sc.minWinRatePercent);
+    scoringMinProfitFactor.value = Number(sc.minProfitFactor);
+    scoringMaxDrawdownPercent.value = Number(sc.maxDrawdownPercent);
+    scoringMinConsistencyPercent.value = Number(sc.minConsistencyPercent);
+    autoDisableUnderperforming.value = Boolean(sc.autoDisableUnderperforming);
     maxAllocatedCapital.value = Number(cfg.maxAllocatedCapitalUsdc ?? 0);
     useAllocatedCap.value = maxAllocatedCapital.value > 0;
     profitReinvestmentPercent.value = Number(cfg.profitReinvestmentPercent ?? 50.0);
@@ -137,7 +239,11 @@ const numericInputs = computed<RiskFormNumericInputs>(() => ({
     balancePercentDisplay: balancePercentDisplay.value,
     fixedTradeAmount: fixedTradeAmount.value,
     whaleProportionPercent: whaleProportionPercent.value,
+    adaptiveMinDisplay: adaptiveMinDisplay.value,
+    adaptiveMaxDisplay: adaptiveMaxDisplay.value,
+    adaptiveThresholdUsdc: adaptiveThresholdUsdc.value,
     maxSlippage: maxSlippage.value,
+    maxNegativeSlippagePercent: maxNegativeSlippagePercent.value,
     maxCap: maxCap.value,
     maxExposureMarket: maxExposureMarket.value,
     maxExposureWhale: maxExposureWhale.value,
@@ -149,10 +255,38 @@ const numericInputs = computed<RiskFormNumericInputs>(() => ({
     maxDailyLossUsdc: maxDailyLossUsdc.value,
     minPrice: minPrice.value,
     maxPrice: maxPrice.value,
+    maxResolutionDays: maxResolutionDays.value,
     sellExitPercent: sellExitPercent.value,
     profitReinvestmentPercent: profitReinvestmentPercent.value,
     useAllocatedCap: useAllocatedCap.value,
     maxAllocatedCapital: maxAllocatedCapital.value,
+    maxSignalAgeSeconds: maxSignalAgeSeconds.value,
+    maxSpreadPoints: maxSpreadPoints.value,
+    minOrderbookLiquidityPercent: minOrderbookLiquidityPercent.value,
+    maxConsecutiveTargetFailures: maxConsecutiveTargetFailures.value,
+    targetFailureCooldownMinutes: targetFailureCooldownMinutes.value,
+    hybridClobSellMinPrice: hybridClobSellMinPrice.value,
+    expiredPositionReleaseMinutes: expiredPositionReleaseMinutes.value,
+    makerPriceOffsetTicks: makerPriceOffsetTicks.value,
+    makerRestTimeoutSeconds: makerRestTimeoutSeconds.value,
+    takeProfitPercent: takeProfitPercent.value,
+    stopLossPercent: stopLossPercent.value,
+    trailingStopPercent: trailingStopPercent.value,
+    maxHoldHours: maxHoldHours.value,
+    scoringMinTrades: scoringMinTrades.value,
+    scoringMinWinRatePercent: scoringMinWinRatePercent.value,
+    scoringMinProfitFactor: scoringMinProfitFactor.value,
+    scoringMaxDrawdownPercent: scoringMaxDrawdownPercent.value,
+    scoringMinConsistencyPercent: scoringMinConsistencyPercent.value,
+    scoringLookbackDays: scoringLookbackDays.value,
+    scoringIntervalMinutes: scoringIntervalMinutes.value,
+    dynamicMinMultiplier: dynamicMinMultiplier.value,
+    dynamicMaxMultiplier: dynamicMaxMultiplier.value,
+    lossReductionPercent: lossReductionPercent.value,
+    lossGraceCount: lossGraceCount.value,
+    winBoostPercent: winBoostPercent.value,
+    winGraceCount: winGraceCount.value,
+    maxWinBoostSteps: maxWinBoostSteps.value,
 }));
 
 const effectiveAllocatedCapital = computed(() =>
@@ -170,7 +304,61 @@ const draftConfig = computed<RiskConfig>(() => ({
         1000,
         Math.max(0.1, toFiniteNumberOr(whaleProportionPercent.value, 0.1))
     ),
+    adaptiveMinPercent: Math.min(100, Math.max(0.1, toFiniteNumberOr(adaptiveMinDisplay.value, 5))),
+    adaptiveMaxPercent: Math.min(
+        100,
+        Math.max(0.1, toFiniteNumberOr(adaptiveMaxDisplay.value, 20))
+    ),
+    adaptiveThresholdUsdc: Math.max(1, toFiniteNumberOr(adaptiveThresholdUsdc.value, 250)),
+    sizeTiers: sizeTiers.value.map((t) => ({
+        minUsdc: Math.max(0, toFiniteNumberOr(t.minUsdc, 0)),
+        maxUsdc:
+            t.maxUsdc === null || t.maxUsdc === undefined || String(t.maxUsdc) === ""
+                ? null
+                : Math.max(0.01, toFiniteNumberOr(t.maxUsdc, 100)),
+        multiplier: Math.min(10, Math.max(0.01, toFiniteNumberOr(t.multiplier, 1))),
+    })),
+    dynamicSizingEnabled: dynamicSizingEnabled.value,
+    dynamicMinMultiplier: Math.min(
+        1,
+        Math.max(0.1, toFiniteNumberOr(dynamicMinMultiplier.value, 0.4))
+    ),
+    dynamicMaxMultiplier: Math.min(
+        5,
+        Math.max(1, toFiniteNumberOr(dynamicMaxMultiplier.value, 1.5))
+    ),
+    lossReductionPercent: Math.min(
+        50,
+        Math.max(0, toFiniteNumberOr(lossReductionPercent.value, 20))
+    ),
+    lossGraceCount: Math.min(
+        10,
+        Math.max(0, Math.round(toFiniteNumberOr(lossGraceCount.value, 2)))
+    ),
+    winBoostPercent: Math.min(50, Math.max(0, toFiniteNumberOr(winBoostPercent.value, 10))),
+    winGraceCount: Math.min(10, Math.max(0, Math.round(toFiniteNumberOr(winGraceCount.value, 3)))),
+    maxWinBoostSteps: Math.min(
+        10,
+        Math.max(0, Math.round(toFiniteNumberOr(maxWinBoostSteps.value, 5)))
+    ),
     maxSlippagePercent: Math.min(25, Math.max(0.1, toFiniteNumberOr(maxSlippage.value, 0.1))),
+    maxNegativeSlippagePercent: Math.min(
+        100,
+        Math.max(0, toFiniteNumberOr(maxNegativeSlippagePercent.value, 5))
+    ),
+    maxResolutionDays: Math.min(
+        3650,
+        Math.max(0, Math.round(toFiniteNumberOr(maxResolutionDays.value, 0)))
+    ),
+    maxSignalAgeSeconds: Math.min(
+        3600,
+        Math.max(0, Math.round(toFiniteNumberOr(maxSignalAgeSeconds.value, 0)))
+    ),
+    maxSpreadPoints: Math.min(100, Math.max(0, toFiniteNumberOr(maxSpreadPoints.value, 0))),
+    minOrderbookLiquidityPercent: Math.min(
+        100,
+        Math.max(0, toFiniteNumberOr(minOrderbookLiquidityPercent.value, 0))
+    ),
     rejectWhenOrderbookUnavailable: rejectWhenOrderbookUnavailable.value,
     maxCapPerTradeUsdc: Math.max(0.01, toFiniteNumberOr(maxCap.value, 1)),
     maxExposurePerMarketUsdc: Math.max(0, toFiniteNumberOr(maxExposureMarket.value, 0)),
@@ -183,12 +371,78 @@ const draftConfig = computed<RiskConfig>(() => ({
     maxOpenPositions: Math.max(0, Math.round(toFiniteNumberOr(maxOpenPositions.value, 0))),
     maxDailyLossUsdc: Math.max(0, toFiniteNumberOr(maxDailyLossUsdc.value, 0)),
     allowMarketAccumulation: allowMarketAccumulation.value,
+    allowExitsWhilePaused: allowExitsWhilePaused.value,
     minPrice: toFiniteNumberOr(minPrice.value, 0.01),
     maxPrice: toFiniteNumberOr(maxPrice.value, 0.99),
     copySellOrders: copySellOrders.value,
     sellExitStrategy: sellExitStrategy.value,
     sellExitPercent: Math.min(100, Math.max(1, toFiniteNumberOr(sellExitPercent.value, 100))),
     autoRedeemEnabled: autoRedeemEnabled.value,
+    hybridClobSellEnabled: hybridClobSellEnabled.value,
+    hybridClobSellMinPrice: Math.min(
+        0.999,
+        Math.max(0.9, toFiniteNumberOr(hybridClobSellMinPrice.value, 0.99))
+    ),
+    expiredPositionReleaseMinutes: Math.min(
+        10080,
+        Math.max(0, Math.round(toFiniteNumberOr(expiredPositionReleaseMinutes.value, 60)))
+    ),
+    orderExecutionType: orderExecutionType.value,
+    makerPostOnly: makerPostOnly.value,
+    makerPriceOffsetTicks: Math.min(
+        10,
+        Math.max(-10, Math.round(toFiniteNumberOr(makerPriceOffsetTicks.value, 0)))
+    ),
+    makerRestTimeoutSeconds: Math.min(
+        3600,
+        Math.max(0, Math.round(toFiniteNumberOr(makerRestTimeoutSeconds.value, 30)))
+    ),
+    takeProfitPercent: Math.min(1000, Math.max(0, toFiniteNumberOr(takeProfitPercent.value, 0))),
+    stopLossPercent: Math.min(99, Math.max(0, toFiniteNumberOr(stopLossPercent.value, 0))),
+    trailingStopPercent: Math.min(99, Math.max(0, toFiniteNumberOr(trailingStopPercent.value, 0))),
+    maxHoldHours: Math.min(8760, Math.max(0, toFiniteNumberOr(maxHoldHours.value, 0))),
+    maxConsecutiveTargetFailures: Math.min(
+        50,
+        Math.max(0, Math.round(toFiniteNumberOr(maxConsecutiveTargetFailures.value, 3)))
+    ),
+    targetFailureCooldownMinutes: Math.min(
+        10080,
+        Math.max(1, Math.round(toFiniteNumberOr(targetFailureCooldownMinutes.value, 30)))
+    ),
+    whaleScoringConfig: {
+        ...DEFAULT_WHALE_SCORING_CONFIG,
+        ...(configStore.config?.whaleScoringConfig ?? {}),
+        enabled: whaleScoringEnabled.value,
+        evaluationIntervalMinutes: Math.min(
+            1440,
+            Math.max(5, Math.round(toFiniteNumberOr(scoringIntervalMinutes.value, 60)))
+        ),
+        lookbackDays: Math.min(
+            365,
+            Math.max(1, Math.round(toFiniteNumberOr(scoringLookbackDays.value, 30)))
+        ),
+        minTrades: Math.min(
+            1000,
+            Math.max(1, Math.round(toFiniteNumberOr(scoringMinTrades.value, 15)))
+        ),
+        minWinRatePercent: Math.min(
+            100,
+            Math.max(0, toFiniteNumberOr(scoringMinWinRatePercent.value, 52))
+        ),
+        minProfitFactor: Math.min(
+            20,
+            Math.max(0, toFiniteNumberOr(scoringMinProfitFactor.value, 1.2))
+        ),
+        maxDrawdownPercent: Math.min(
+            100,
+            Math.max(0, toFiniteNumberOr(scoringMaxDrawdownPercent.value, 35))
+        ),
+        minConsistencyPercent: Math.min(
+            100,
+            Math.max(0, toFiniteNumberOr(scoringMinConsistencyPercent.value, 50))
+        ),
+        autoDisableUnderperforming: autoDisableUnderperforming.value,
+    },
     dryRun: serverDryRun.value,
     simulatedBalanceUsdc: Number(configStore.config?.simulatedBalanceUsdc ?? 1000),
     maxAllocatedCapitalUsdc: effectiveAllocatedCapital.value,
@@ -229,6 +483,42 @@ const hasUnsavedChanges = computed(() => {
         d.sellExitStrategy !== (cfg.sellExitStrategy ?? "FULL_EXIT") ||
         Math.abs(d.sellExitPercent - (cfg.sellExitPercent ?? 100)) > 0.001 ||
         d.autoRedeemEnabled !== (cfg.autoRedeemEnabled ?? true) ||
+        d.allowExitsWhilePaused !== (cfg.allowExitsWhilePaused ?? true) ||
+        d.hybridClobSellEnabled !== (cfg.hybridClobSellEnabled ?? true) ||
+        Math.abs((d.hybridClobSellMinPrice ?? 0.99) - (cfg.hybridClobSellMinPrice ?? 0.99)) >
+            0.0005 ||
+        (d.expiredPositionReleaseMinutes ?? 60) !== (cfg.expiredPositionReleaseMinutes ?? 60) ||
+        (d.orderExecutionType ?? "FAK") !== (cfg.orderExecutionType ?? "FAK") ||
+        (d.makerPostOnly ?? true) !== (cfg.makerPostOnly ?? true) ||
+        (d.makerPriceOffsetTicks ?? 0) !== (cfg.makerPriceOffsetTicks ?? 0) ||
+        (d.makerRestTimeoutSeconds ?? 30) !== (cfg.makerRestTimeoutSeconds ?? 30) ||
+        Math.abs((d.takeProfitPercent ?? 0) - (cfg.takeProfitPercent ?? 0)) > 0.001 ||
+        Math.abs((d.stopLossPercent ?? 0) - (cfg.stopLossPercent ?? 0)) > 0.001 ||
+        Math.abs((d.trailingStopPercent ?? 0) - (cfg.trailingStopPercent ?? 0)) > 0.001 ||
+        Math.abs((d.maxHoldHours ?? 0) - (cfg.maxHoldHours ?? 0)) > 0.001 ||
+        (d.maxResolutionDays ?? 0) !== (cfg.maxResolutionDays ?? 0) ||
+        Math.abs((d.maxNegativeSlippagePercent ?? 5) - (cfg.maxNegativeSlippagePercent ?? 5)) >
+            0.001 ||
+        (d.maxSignalAgeSeconds ?? 0) !== (cfg.maxSignalAgeSeconds ?? 0) ||
+        Math.abs((d.maxSpreadPoints ?? 0) - (cfg.maxSpreadPoints ?? 0)) > 0.001 ||
+        Math.abs((d.minOrderbookLiquidityPercent ?? 0) - (cfg.minOrderbookLiquidityPercent ?? 0)) >
+            0.001 ||
+        (d.maxConsecutiveTargetFailures ?? 3) !== (cfg.maxConsecutiveTargetFailures ?? 3) ||
+        (d.targetFailureCooldownMinutes ?? 30) !== (cfg.targetFailureCooldownMinutes ?? 30) ||
+        Math.abs((d.adaptiveMinPercent ?? 5) - (cfg.adaptiveMinPercent ?? 5)) > 0.001 ||
+        Math.abs((d.adaptiveMaxPercent ?? 20) - (cfg.adaptiveMaxPercent ?? 20)) > 0.001 ||
+        Math.abs((d.adaptiveThresholdUsdc ?? 250) - (cfg.adaptiveThresholdUsdc ?? 250)) > 0.001 ||
+        (d.dynamicSizingEnabled ?? false) !== (cfg.dynamicSizingEnabled ?? false) ||
+        Math.abs((d.dynamicMinMultiplier ?? 0.4) - (cfg.dynamicMinMultiplier ?? 0.4)) > 0.001 ||
+        Math.abs((d.dynamicMaxMultiplier ?? 1.5) - (cfg.dynamicMaxMultiplier ?? 1.5)) > 0.001 ||
+        Math.abs((d.lossReductionPercent ?? 20) - (cfg.lossReductionPercent ?? 20)) > 0.001 ||
+        (d.lossGraceCount ?? 2) !== (cfg.lossGraceCount ?? 2) ||
+        Math.abs((d.winBoostPercent ?? 10) - (cfg.winBoostPercent ?? 10)) > 0.001 ||
+        (d.winGraceCount ?? 3) !== (cfg.winGraceCount ?? 3) ||
+        (d.maxWinBoostSteps ?? 5) !== (cfg.maxWinBoostSteps ?? 5) ||
+        JSON.stringify(d.sizeTiers ?? []) !== JSON.stringify(cfg.sizeTiers ?? []) ||
+        JSON.stringify(d.whaleScoringConfig ?? DEFAULT_WHALE_SCORING_CONFIG) !==
+            JSON.stringify(cfg.whaleScoringConfig ?? DEFAULT_WHALE_SCORING_CONFIG) ||
         Math.abs(d.maxAllocatedCapitalUsdc - (cfg.maxAllocatedCapitalUsdc ?? 0)) > 0.001 ||
         Math.abs(d.profitReinvestmentPercent - (cfg.profitReinvestmentPercent ?? 50)) > 0.001
     );
@@ -289,6 +579,18 @@ function openWalletModal(action: "DEPOSIT" | "WITHDRAW"): void {
 function setReinvestmentPreset(percent: number): void {
     if (!permissions.requireAction("modifier le réinvestissement des gains")) return;
     profitReinvestmentPercent.value = percent;
+}
+
+function addSizeTier(): void {
+    if (!permissions.requireAction("ajouter un palier de taille baleine")) return;
+    const last = sizeTiers.value[sizeTiers.value.length - 1];
+    const nextMin = last && last.maxUsdc !== null ? last.maxUsdc : 0;
+    sizeTiers.value.push({ minUsdc: nextMin, maxUsdc: null, multiplier: 1 });
+}
+
+function removeSizeTier(index: number): void {
+    if (!permissions.requireAction("supprimer un palier de taille baleine")) return;
+    sizeTiers.value.splice(index, 1);
 }
 
 function applyProfilePreset(preset: RiskPresetDefinition): void {
@@ -417,7 +719,24 @@ async function handleSave(): Promise<void> {
             balancePercentPerTrade: d.balancePercentPerTrade,
             fixedTradeAmountUsdc: d.fixedTradeAmountUsdc,
             whaleProportionPercent: d.whaleProportionPercent,
+            adaptiveMinPercent: d.adaptiveMinPercent,
+            adaptiveMaxPercent: d.adaptiveMaxPercent,
+            adaptiveThresholdUsdc: d.adaptiveThresholdUsdc,
+            sizeTiers: d.sizeTiers,
+            dynamicSizingEnabled: d.dynamicSizingEnabled,
+            dynamicMinMultiplier: d.dynamicMinMultiplier,
+            dynamicMaxMultiplier: d.dynamicMaxMultiplier,
+            lossReductionPercent: d.lossReductionPercent,
+            lossGraceCount: d.lossGraceCount,
+            winBoostPercent: d.winBoostPercent,
+            winGraceCount: d.winGraceCount,
+            maxWinBoostSteps: d.maxWinBoostSteps,
             maxSlippagePercent: d.maxSlippagePercent,
+            maxNegativeSlippagePercent: d.maxNegativeSlippagePercent,
+            maxResolutionDays: d.maxResolutionDays,
+            maxSignalAgeSeconds: d.maxSignalAgeSeconds,
+            maxSpreadPoints: d.maxSpreadPoints,
+            minOrderbookLiquidityPercent: d.minOrderbookLiquidityPercent,
             rejectWhenOrderbookUnavailable: d.rejectWhenOrderbookUnavailable,
             maxCapPerTradeUsdc: d.maxCapPerTradeUsdc,
             maxExposurePerMarketUsdc: d.maxExposurePerMarketUsdc,
@@ -430,12 +749,27 @@ async function handleSave(): Promise<void> {
             maxOpenPositions: d.maxOpenPositions,
             maxDailyLossUsdc: d.maxDailyLossUsdc,
             allowMarketAccumulation: d.allowMarketAccumulation,
+            allowExitsWhilePaused: d.allowExitsWhilePaused,
             minPrice: d.minPrice,
             maxPrice: d.maxPrice,
             copySellOrders: d.copySellOrders,
             sellExitStrategy: d.sellExitStrategy,
             sellExitPercent: d.sellExitPercent,
             autoRedeemEnabled: d.autoRedeemEnabled,
+            hybridClobSellEnabled: d.hybridClobSellEnabled,
+            hybridClobSellMinPrice: d.hybridClobSellMinPrice,
+            expiredPositionReleaseMinutes: d.expiredPositionReleaseMinutes,
+            orderExecutionType: d.orderExecutionType,
+            makerPostOnly: d.makerPostOnly,
+            makerPriceOffsetTicks: d.makerPriceOffsetTicks,
+            makerRestTimeoutSeconds: d.makerRestTimeoutSeconds,
+            takeProfitPercent: d.takeProfitPercent,
+            stopLossPercent: d.stopLossPercent,
+            trailingStopPercent: d.trailingStopPercent,
+            maxHoldHours: d.maxHoldHours,
+            maxConsecutiveTargetFailures: d.maxConsecutiveTargetFailures,
+            targetFailureCooldownMinutes: d.targetFailureCooldownMinutes,
+            whaleScoringConfig: d.whaleScoringConfig,
             maxAllocatedCapitalUsdc: d.maxAllocatedCapitalUsdc,
             profitReinvestmentPercent: d.profitReinvestmentPercent,
         });
@@ -694,13 +1028,15 @@ async function handleSave(): Promise<void> {
                   ? `${formatFixedNumber(balancePercentDisplay, 1, 0)}% du cash bot`
                   : sizingMode === "FIXED_USDC"
                     ? `Fixe $${formatFixedNumber(fixedTradeAmount, 0, 0)}`
-                    : `${formatFixedNumber(whaleProportionPercent, 1, 0)}% de la baleine`
+                    : sizingMode === "ADAPTIVE"
+                      ? `Adaptatif ${formatFixedNumber(adaptiveMinDisplay, 1, 0)}%–${formatFixedNumber(adaptiveMaxDisplay, 1, 0)}%`
+                      : `${formatFixedNumber(whaleProportionPercent, 1, 0)}% de la baleine`
               }}
             </AppBadge>
           </div>
 
-          <!-- Sélecteur des 3 modes -->
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <!-- Sélecteur des 4 modes -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             <button
               type="button"
               @click="sizingMode = 'PERCENT_BALANCE'"
@@ -746,6 +1082,22 @@ async function handleSave(): Promise<void> {
               <div class="text-xs font-bold text-slate-900 dark:text-white">% de la baleine</div>
               <p class="text-[11px] text-slate-500 dark:text-slate-400">
                 Copie une fraction proportionnelle de sa mise.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              @click="sizingMode = 'ADAPTIVE'"
+              :class="[
+                'p-3 rounded-xl border text-left transition cursor-pointer space-y-1',
+                sizingMode === 'ADAPTIVE'
+                  ? 'bg-blue-500/10 border-blue-500 ring-1 ring-blue-500/30'
+                  : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-200 dark:border-slate-800 hover:border-blue-500/40',
+              ]"
+            >
+              <div class="text-xs font-bold text-slate-900 dark:text-white">Adaptatif (ADAPTIVE)</div>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                Ajuste le % selon la conviction de la mise baleine.
               </p>
             </button>
           </div>
@@ -821,7 +1173,7 @@ async function handleSave(): Promise<void> {
           </div>
 
           <div
-            v-else
+            v-else-if="sizingMode === 'PROPORTIONAL_TO_WHALE'"
             class="p-4 rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 space-y-2.5"
           >
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -844,6 +1196,226 @@ async function handleSave(): Promise<void> {
               summary="Calcule un pourcentage du montant en USDC misé par la baleine, toujours borné par vos plafonds."
               example="À 5%, si la baleine mise $400 -> mise brute de $20. Si elle mise $50 -> $2.50."
             />
+          </div>
+
+          <div
+            v-else
+            class="p-4 rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 space-y-3"
+          >
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-900 dark:text-white mb-1">
+                  % Min (petite mise baleine)
+                </label>
+                <input
+                  v-model.number="adaptiveMinDisplay"
+                  type="number"
+                  min="0.1"
+                  max="100"
+                  step="0.5"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-900 dark:text-white mb-1">
+                  % Max (grosse conviction)
+                </label>
+                <input
+                  v-model.number="adaptiveMaxDisplay"
+                  type="number"
+                  min="0.1"
+                  max="100"
+                  step="0.5"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-900 dark:text-white mb-1">
+                  Seuil référence baleine ($)
+                </label>
+                <input
+                  v-model.number="adaptiveThresholdUsdc"
+                  type="number"
+                  min="1"
+                  step="10"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+            </div>
+            <ParamHelpTip
+              summary="Interpole linéairement entre % Min et % Max selon la taille du trade de la baleine par rapport au seuil de référence."
+            />
+          </div>
+
+          <!-- Paliers de taille baleine (sizeTiers) + Sizing Dynamique sur séries -->
+          <div
+            v-if="uiMode === 'EXPERT'"
+            class="p-4 rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 space-y-3"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-semibold text-slate-900 dark:text-white">
+                  Paliers multiplicateurs selon mise baleine ({{ sizeTiers.length }}/10)
+                </div>
+                <p class="text-[10px] text-slate-500 dark:text-slate-400">
+                  Applique un coefficient (ex: 0.5x sur petits trades, 1.5x sur grosses convictions) sans chevauchement.
+                </p>
+              </div>
+              <button
+                type="button"
+                @click="addSizeTier"
+                :disabled="sizeTiers.length >= 10"
+                class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold hover:border-blue-500 cursor-pointer disabled:opacity-40"
+              >
+                + Ajouter un palier
+              </button>
+            </div>
+
+            <div v-if="sizeTiers.length > 0" class="space-y-2">
+              <div
+                v-for="(tier, idx) in sizeTiers"
+                :key="idx"
+                class="grid grid-cols-12 gap-2 items-center"
+              >
+                <div class="col-span-4">
+                  <label class="block text-[10px] text-slate-500">Min ($)</label>
+                  <input
+                    v-model.number="tier.minUsdc"
+                    type="number"
+                    min="0"
+                    step="10"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div class="col-span-4">
+                  <label class="block text-[10px] text-slate-500">Max ($ · vide = ∞)</label>
+                  <input
+                    :value="tier.maxUsdc ?? ''"
+                    @input="(e) => { const v = (e.target as HTMLInputElement).value.trim(); tier.maxUsdc = v === '' ? null : Number(v); }"
+                    type="number"
+                    min="1"
+                    step="10"
+                    placeholder="Illimité"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div class="col-span-3">
+                  <label class="block text-[10px] text-slate-500">Coeff (x)</label>
+                  <input
+                    v-model.number="tier.multiplier"
+                    type="number"
+                    min="0.01"
+                    max="10"
+                    step="0.05"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div class="col-span-1 pt-4 flex justify-end">
+                  <button
+                    type="button"
+                    @click="removeSizeTier(idx)"
+                    class="text-slate-400 hover:text-rose-500 p-1 cursor-pointer"
+                    title="Supprimer ce palier"
+                  >
+                    <AppIcon name="trash" :size="13" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-xs font-semibold text-slate-900 dark:text-white">
+                    Sizing dynamique selon séries (Gains / Pertes consécutifs)
+                  </div>
+                  <p class="text-[10px] text-slate-500 dark:text-slate-400">
+                    Réduit automatiquement les mises après une série de pertes et augmente modérément en série gagnante.
+                  </p>
+                </div>
+                <AppToggle v-model="dynamicSizingEnabled" active-color="indigo" size="sm" />
+              </div>
+
+              <div v-if="dynamicSizingEnabled" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Coeff min (0.1–1)</label>
+                  <input
+                    v-model.number="dynamicMinMultiplier"
+                    type="number"
+                    min="0.1"
+                    max="1"
+                    step="0.05"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Coeff max (1–5)</label>
+                  <input
+                    v-model.number="dynamicMaxMultiplier"
+                    type="number"
+                    min="1"
+                    max="5"
+                    step="0.05"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Réduc/perte (%)</label>
+                  <input
+                    v-model.number="lossReductionPercent"
+                    type="number"
+                    min="0"
+                    max="50"
+                    step="5"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Grâce pertes</label>
+                  <input
+                    v-model.number="lossGraceCount"
+                    type="number"
+                    min="0"
+                    max="10"
+                    step="1"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Bonus/gain (%)</label>
+                  <input
+                    v-model.number="winBoostPercent"
+                    type="number"
+                    min="0"
+                    max="50"
+                    step="5"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Grâce gains</label>
+                  <input
+                    v-model.number="winGraceCount"
+                    type="number"
+                    min="0"
+                    max="10"
+                    step="1"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Paliers bonus max</label>
+                  <input
+                    v-model.number="maxWinBoostSteps"
+                    type="number"
+                    min="0"
+                    max="10"
+                    step="1"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Plancher d'ordre & Comportement sous le minimum -->
@@ -1442,6 +2014,365 @@ async function handleSave(): Promise<void> {
                 </p>
               </div>
               <AppToggle v-model="autoRedeemEnabled" active-color="emerald" size="sm" />
+            </div>
+
+            <div class="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <div class="text-xs font-semibold text-slate-900 dark:text-white">
+                  Pause asymétrique (autoriser les sorties même en pause)
+                </div>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                  Si activé, les ventes baleine, TP/SL/Trailing et Auto-Resolve continuent lorsque le bot est en pause (seuls les achats sont bloqués).
+                </p>
+              </div>
+              <AppToggle v-model="allowExitsWhilePaused" active-color="blue" size="sm" />
+            </div>
+          </div>
+
+          <!-- Gardes Carnet CLOB, Horizon & Fraîcheur (#3) -->
+          <div class="p-4 rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 space-y-3">
+            <div class="text-xs font-bold text-slate-900 dark:text-white">
+              Gardes Carnet CLOB, Fraîcheur & Horizon (Exécution)
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label class="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
+                  Âge max du signal (s · 0 = off)
+                </label>
+                <input
+                  v-model.number="maxSignalAgeSeconds"
+                  type="number"
+                  min="0"
+                  max="3600"
+                  step="5"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
+                  Spread max (points · 0 = off)
+                </label>
+                <input
+                  v-model.number="maxSpreadPoints"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
+                  Liquidité min carnet (% · 0 = off)
+                </label>
+                <input
+                  v-model.number="minOrderbookLiquidityPercent"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="5"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
+                  Slippage favorable max (% · 0 = off)
+                </label>
+                <input
+                  v-model.number="maxNegativeSlippagePercent"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
+                  Horizon max résolution (j · 0 = off)
+                </label>
+                <input
+                  v-model.number="maxResolutionDays"
+                  type="number"
+                  min="0"
+                  max="3650"
+                  step="1"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
+                  Libération expo expirée (min · 0 = off)
+                </label>
+                <input
+                  v-model.number="expiredPositionReleaseMinutes"
+                  type="number"
+                  min="0"
+                  max="10080"
+                  step="10"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- Exécution Maker GTC, Auto-Resolve Hybride & Protections TP/SL/Trailing (#7 & #8) -->
+          <div class="p-4 rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 space-y-3">
+            <div class="text-xs font-bold text-slate-900 dark:text-white">
+              Exécution CLOB (FAK / FOK / Maker GTC), Auto-Resolve & Sorties TP / SL / Trailing
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
+                  Type d'exécution BUY par défaut
+                </label>
+                <select
+                  v-model="orderExecutionType"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
+                >
+                  <option value="FAK">FAK (Taker immédiat avec remplissage partiel)</option>
+                  <option value="FOK">FOK (Taker tout ou rien immédiat)</option>
+                  <option value="GTC">GTC (Maker passif au carnet)</option>
+                </select>
+              </div>
+              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-white dark:bg-[#121721] border border-slate-200 dark:border-slate-800">
+                <div>
+                  <div class="text-[11px] font-semibold text-slate-900 dark:text-white">
+                    Sortie CLOB Hybride (Auto-Resolve)
+                  </div>
+                  <p class="text-[10px] text-slate-500 dark:text-slate-400">
+                    Vend sur CLOB dès que le bid atteint le seuil sans attendre le redeem.
+                  </p>
+                </div>
+                <AppToggle v-model="hybridClobSellEnabled" active-color="emerald" size="sm" />
+              </div>
+            </div>
+
+            <div v-if="hybridClobSellEnabled || orderExecutionType === 'GTC'" class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <div v-if="hybridClobSellEnabled">
+                <label class="block text-[10px] text-slate-500 mb-0.5">Seuil hybride ($0.90–0.999)</label>
+                <input
+                  v-model.number="hybridClobSellMinPrice"
+                  type="number"
+                  min="0.9"
+                  max="0.999"
+                  step="0.005"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                />
+              </div>
+              <div v-if="orderExecutionType === 'GTC'" class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#121721] border border-slate-200 dark:border-slate-800">
+                <span class="text-[10px] font-semibold">Post-Only</span>
+                <AppToggle v-model="makerPostOnly" active-color="blue" size="sm" />
+              </div>
+              <div v-if="orderExecutionType === 'GTC'">
+                <label class="block text-[10px] text-slate-500 mb-0.5">Offset ticks (-10 à +10)</label>
+                <input
+                  v-model.number="makerPriceOffsetTicks"
+                  type="number"
+                  min="-10"
+                  max="10"
+                  step="1"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                />
+              </div>
+              <div v-if="orderExecutionType === 'GTC'">
+                <label class="block text-[10px] text-slate-500 mb-0.5">Timeout GTC (s)</label>
+                <input
+                  v-model.number="makerRestTimeoutSeconds"
+                  type="number"
+                  min="0"
+                  max="3600"
+                  step="5"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+              <div>
+                <label class="block text-[10px] text-slate-500 mb-0.5">Take Profit (% · 0 = off)</label>
+                <input
+                  v-model.number="takeProfitPercent"
+                  type="number"
+                  min="0"
+                  max="1000"
+                  step="5"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-500 mb-0.5">Stop Loss (% · 0 = off)</label>
+                <input
+                  v-model.number="stopLossPercent"
+                  type="number"
+                  min="0"
+                  max="99"
+                  step="5"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-500 mb-0.5">Trailing Stop (% · 0 = off)</label>
+                <input
+                  v-model.number="trailingStopPercent"
+                  type="number"
+                  min="0"
+                  max="99"
+                  step="2"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-500 mb-0.5">Durée max (h · 0 = off)</label>
+                <input
+                  v-model.number="maxHoldHours"
+                  type="number"
+                  min="0"
+                  max="8760"
+                  step="6"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- Circuit Breaker & Scoring Automatique des Baleines (#4 & #5) -->
+          <div class="p-4 rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 space-y-3">
+            <div class="text-xs font-bold text-slate-900 dark:text-white">
+              Circuit Breaker Technique & Scoring Automatique des Baleines
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
+                  Seuil d'échecs techniques consécutifs (0 = désactivé)
+                </label>
+                <input
+                  v-model.number="maxConsecutiveTargetFailures"
+                  type="number"
+                  min="0"
+                  max="50"
+                  step="1"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
+                  Cooldown circuit breaker (minutes · 1–10080)
+                </label>
+                <input
+                  v-model.number="targetFailureCooldownMinutes"
+                  type="number"
+                  min="1"
+                  max="10080"
+                  step="5"
+                  class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            <div class="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div class="text-xs font-semibold text-slate-900 dark:text-white">
+                    Activer le Scoring des Baleines
+                  </div>
+                  <p class="text-[10px] text-slate-500 dark:text-slate-400">
+                    Calcule le score 0–100 (WR, Profit Factor, Drawdown, Régularité).
+                  </p>
+                </div>
+                <AppToggle v-model="whaleScoringEnabled" active-color="indigo" size="sm" />
+              </div>
+
+              <div v-if="whaleScoringEnabled" class="flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-[11px] font-semibold text-slate-900 dark:text-white">
+                    Auto-désactiver les baleines sous le seuil
+                  </div>
+                  <p class="text-[10px] text-slate-500 dark:text-slate-400">
+                    Les cibles marquées « Protégée » ne sont jamais désactivées automatiquement.
+                  </p>
+                </div>
+                <AppToggle v-model="autoDisableUnderperforming" active-color="rose" size="sm" />
+              </div>
+
+              <div v-if="whaleScoringEnabled && uiMode === 'EXPERT'" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Trades min</label>
+                  <input
+                    v-model.number="scoringMinTrades"
+                    type="number"
+                    min="1"
+                    max="1000"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Fenêtre (jours)</label>
+                  <input
+                    v-model.number="scoringLookbackDays"
+                    type="number"
+                    min="1"
+                    max="365"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Intervalle (min)</label>
+                  <input
+                    v-model.number="scoringIntervalMinutes"
+                    type="number"
+                    min="5"
+                    max="1440"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Win-Rate min (%)</label>
+                  <input
+                    v-model.number="scoringMinWinRatePercent"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Profit Factor min</label>
+                  <input
+                    v-model.number="scoringMinProfitFactor"
+                    type="number"
+                    min="0"
+                    max="20"
+                    step="0.1"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Drawdown max (%)</label>
+                  <input
+                    v-model.number="scoringMaxDrawdownPercent"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-500 mb-0.5">Régularité min (%)</label>
+                  <input
+                    v-model.number="scoringMinConsistencyPercent"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    class="w-full bg-white dark:bg-[#121721] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+              </div>
             </div>
           </div>
         </section>

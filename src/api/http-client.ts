@@ -2,6 +2,7 @@ import type {
     AddTargetRawInput,
     ApiResponse,
     AuthSessionStatus,
+    BotMetricsSnapshot,
     ChangePasswordInput,
     ClosedPositionsTotals,
     ConfirmTwoFactorInput,
@@ -13,6 +14,7 @@ import type {
     PerformanceDashboardQuery,
     PerformanceDashboardResponse,
     PerformanceWindow,
+    PeriodGranularity,
     PeriodSummaryQueryParsed,
     PeriodSummaryResponse,
     PublicSystemConfigView,
@@ -59,7 +61,65 @@ export interface ClosedPositionsRequestParams {
     since?: number;
 }
 
-export interface GlobalMetrics {
+export interface TargetsPeriodStatsParams {
+    granularity: PeriodGranularity;
+    periodKey?: string;
+    tz?: string;
+}
+
+export interface TargetPeriodStatRow {
+    readonly targetAddress: string;
+    readonly trades: number;
+    readonly volumeUsdc: number;
+    readonly wins: number;
+    readonly losses: number;
+    readonly cancelled: number;
+    readonly totalClosed: number;
+    readonly winRatePercent: number;
+    readonly realizedPnlUsdc: number;
+    readonly totalInvestedUsdc: number;
+    readonly totalPayoutUsdc: number;
+    readonly roiPercent: number;
+}
+
+export interface TargetAvailablePeriod {
+    readonly periodKey: string;
+    readonly periodLabel: string;
+    readonly startTimestamp: number;
+    readonly endTimestamp: number;
+    readonly netPnlUsdc: number;
+    readonly tradesCount: number;
+    readonly closedCount: number;
+}
+
+export interface TargetsPeriodStatsTotals {
+    readonly netPnlUsdc: number;
+    readonly volumeUsdc: number;
+    readonly trades: number;
+    readonly wins: number;
+    readonly losses: number;
+    readonly cancelled: number;
+    readonly totalClosed: number;
+    readonly winRatePercent: number;
+    readonly totalInvestedUsdc: number;
+    readonly totalPayoutUsdc: number;
+    readonly roiPercent: number;
+}
+
+export interface TargetsPeriodStatsResponse {
+    readonly granularity: PeriodGranularity;
+    readonly periodKey: string;
+    readonly periodLabel: string;
+    readonly currentPeriodKey: string;
+    readonly startTimestamp: number;
+    readonly endTimestamp: number;
+    readonly totals: TargetsPeriodStatsTotals;
+    readonly items: readonly TargetPeriodStatRow[];
+    readonly availablePeriods: readonly TargetAvailablePeriod[];
+}
+
+export interface GlobalMetrics
+    extends Partial<Pick<BotMetricsSnapshot, "consecutiveWins" | "consecutiveLosses">> {
     totalTradedVolumeUsdc: number;
     totalCopiedTrades: number;
     totalRejectedTrades: number;
@@ -645,6 +705,45 @@ class HttpClient {
             })
         );
         return res.deleted;
+    }
+
+    async evaluateTargetScores(): Promise<TargetTrader[]> {
+        return await this.request<TargetTrader[]>("/targets/evaluate-scores", {
+            method: "POST",
+        });
+    }
+
+    async evaluateTargetScore(id: string): Promise<TargetTrader> {
+        return await this.request<TargetTrader>(`/targets/${id}/evaluate-score`, {
+            method: "POST",
+        });
+    }
+
+    async resetTargetCircuitBreaker(id: string): Promise<TargetTrader> {
+        return await this.request<TargetTrader>(`/targets/${id}/reset-circuit-breaker`, {
+            method: "POST",
+        });
+    }
+
+    async getTargetsPeriodStats(
+        params: TargetsPeriodStatsParams
+    ): Promise<TargetsPeriodStatsResponse> {
+        const wsPayload: Record<string, unknown> = {
+            granularity: params.granularity,
+        };
+        if (params.periodKey) wsPayload.periodKey = params.periodKey;
+        if (params.tz) wsPayload.tz = params.tz;
+
+        return await this.transportRequest("targets:period-stats", wsPayload, () => {
+            const query = new URLSearchParams();
+            query.set("granularity", params.granularity);
+            if (params.periodKey) query.set("periodKey", params.periodKey);
+            if (params.tz) query.set("tz", params.tz);
+
+            return this.request<TargetsPeriodStatsResponse>(
+                `/targets/period-stats?${query.toString()}`
+            );
+        });
     }
 
     // --- Positions Ouvertes & Clôturées ---

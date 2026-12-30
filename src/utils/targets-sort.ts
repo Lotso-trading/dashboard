@@ -1,6 +1,13 @@
-import type { OpenPosition, SortOrder, TargetTrader } from "@lotso-trading/shared";
+import type {
+    OpenPosition,
+    PeriodGranularity,
+    SortOrder,
+    TargetTrader,
+} from "@lotso-trading/shared";
+import type { TargetPeriodStatRow } from "../api/http-client.ts";
 
 export type TargetSortField = "wl" | "winRate" | "realizedPnl" | "trades";
+export type TargetsPeriodFilter = "ALL" | PeriodGranularity;
 
 export interface TargetPerformanceStats {
     readonly trades: number;
@@ -11,6 +18,103 @@ export interface TargetPerformanceStats {
     readonly totalClosed: number;
     readonly winRate: number;
     readonly wlDiff: number;
+}
+
+export function computeTargetPeriodPerformance(
+    periodRow?: TargetPeriodStatRow
+): TargetPerformanceStats {
+    if (!periodRow) {
+        return {
+            trades: 0,
+            volume: 0,
+            realizedPnl: 0,
+            wins: 0,
+            losses: 0,
+            totalClosed: 0,
+            winRate: 0,
+            wlDiff: 0,
+        };
+    }
+
+    const wins = periodRow.wins;
+    const losses = periodRow.losses;
+    const decided = wins + losses;
+    const winRate = decided > 0 ? (wins / decided) * 100 : periodRow.winRatePercent;
+
+    return {
+        trades: periodRow.trades,
+        volume: periodRow.volumeUsdc,
+        realizedPnl: periodRow.realizedPnlUsdc,
+        wins,
+        losses,
+        totalClosed: decided,
+        winRate,
+        wlDiff: wins - losses,
+    };
+}
+
+/**
+ * Décale une clé de période (`YYYY-MM-DD`, `GGGG-Www`, `YYYY-MM`, `YYYY`) de -1 ou +1 unité calendaire.
+ */
+export function stepTargetPeriodKey(
+    periodKey: string,
+    granularity: PeriodGranularity,
+    delta: -1 | 1
+): string {
+    if (granularity === "day") {
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(periodKey);
+        if (!match) return periodKey;
+        const d = new Date(
+            Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + delta)
+        );
+        return `${String(d.getUTCFullYear()).padStart(4, "0")}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+    }
+
+    if (granularity === "month") {
+        const match = /^(\d{4})-(\d{2})$/.exec(periodKey);
+        if (!match) return periodKey;
+        const d = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1 + delta, 1));
+        return `${String(d.getUTCFullYear()).padStart(4, "0")}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    }
+
+    if (granularity === "year") {
+        const match = /^(\d{4})$/.exec(periodKey);
+        if (!match) return periodKey;
+        return String(Number(match[1]) + delta).padStart(4, "0");
+    }
+
+    // Semaine ISO-8601 (GGGG-Www)
+    const match = /^(\d{4})-W(\d{2})$/.exec(periodKey);
+    if (!match) return periodKey;
+    const isoYear = Number(match[1]);
+    const isoWeek = Number(match[2]);
+    const jan4 = new Date(Date.UTC(isoYear, 0, 4));
+    const jan4Day = jan4.getUTCDay() || 7;
+    const week1Monday = new Date(jan4.getTime() - (jan4Day - 1) * 86_400_000);
+    const targetMonday = new Date(week1Monday.getTime() + (isoWeek - 1 + delta) * 7 * 86_400_000);
+    const targetThursday = new Date(targetMonday.getTime() + 3 * 86_400_000);
+    const nextIsoYear = targetThursday.getUTCFullYear();
+    const yearStart = new Date(Date.UTC(nextIsoYear, 0, 1));
+    const nextIsoWeek = Math.ceil(
+        ((targetThursday.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7
+    );
+    return `${String(nextIsoYear).padStart(4, "0")}-W${String(nextIsoWeek).padStart(2, "0")}`;
+}
+
+export function computeMaxAbsPnl(perfMap: Map<string, TargetPerformanceStats>): number {
+    let maxAbs = 0;
+    for (const stats of perfMap.values()) {
+        const abs = Math.abs(stats.realizedPnl);
+        if (abs > maxAbs) maxAbs = abs;
+    }
+    return maxAbs;
+}
+
+export function computePnlBarWidthPercent(pnl: number, maxAbsPnl: number): number {
+    if (!Number.isFinite(pnl) || Math.abs(pnl) < 0.005 || maxAbsPnl <= 0) {
+        return 0;
+    }
+    return Math.min(100, Math.max(4, Math.round((Math.abs(pnl) / maxAbsPnl) * 100)));
 }
 
 export function computeTargetPerformance(

@@ -274,6 +274,13 @@ onMounted(async () => {
                 return;
             }
             tradesStore.handleTradeCreated(executed);
+            if (
+                executed?.status === "FILLED" &&
+                targetsStore.periodFilter !== "ALL" &&
+                currentTab.value === "TARGETS"
+            ) {
+                void targetsStore.fetchPeriodStats();
+            }
         }),
         wsClient.on("position:updated", (pos) => {
             const position = pos as OpenPosition;
@@ -307,6 +314,9 @@ onMounted(async () => {
                     last24hStore.handlePositionClosed(closed.position);
                     closedJournalStore.handlePositionClosed(closed.position);
                 }
+            }
+            if (targetsStore.periodFilter !== "ALL") {
+                void targetsStore.fetchPeriodStats();
             }
         }),
         wsClient.on("positions:closed-updated", (data) => {
@@ -357,7 +367,16 @@ onMounted(async () => {
             targetsStore.handleTargetsListUpdated(data as TargetTrader[]);
         }),
         wsClient.on("config:updated", (config) => {
-            configStore.handleConfigUpdated(config as RiskConfig);
+            const prevDryRun = configStore.config?.dryRun;
+            const nextConfig = config as RiskConfig;
+            configStore.handleConfigUpdated(nextConfig);
+            if (
+                prevDryRun !== undefined &&
+                nextConfig?.dryRun !== prevDryRun &&
+                targetsStore.periodFilter !== "ALL"
+            ) {
+                void targetsStore.fetchPeriodStats();
+            }
         }),
         wsClient.on("positions:cleared", () => {
             positionsStore.clearOpenPositions();
@@ -377,6 +396,9 @@ onMounted(async () => {
             positionsStore.clearOpenPositions();
             metricsStore.performanceDashboard = null;
             void tradesStore.loadPage(1);
+            if (targetsStore.periodFilter !== "ALL") {
+                void targetsStore.fetchPeriodStats();
+            }
             if (currentTab.value === "OVERVIEW") {
                 void metricsStore.fetchPerformanceDashboard(true);
             }
@@ -416,6 +438,9 @@ onMounted(async () => {
             if (currentTab.value === "OVERVIEW") {
                 resyncTasks.push(metricsStore.fetchPerformanceDashboard(true));
                 resyncTasks.push(metricsStore.fetchOfficialWhalePnl(true));
+            }
+            if (targetsStore.periodFilter !== "ALL") {
+                resyncTasks.push(targetsStore.fetchPeriodStats());
             }
             void Promise.all(resyncTasks);
         })
